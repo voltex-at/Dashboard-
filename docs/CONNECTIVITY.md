@@ -1,0 +1,9 @@
+# Touchscreen connectivity (0.2.3 DEV)
+
+Park securely, close the official Pure app, and use Settings → BLE connect (DE: BLE koppeln, PL: Połącz BLE). Scan and select **your own** scooter by advertised name and address. The BLE worker connects with the advertised address type; this is a GATT link, not proof of Bluetooth bonding, protocol compatibility or scooter data. No proprietary write/lock/unlock is enabled. Choose Disconnect to end the link.
+
+Settings → Wi-Fi (DE: WLAN) → Scan Wi-Fi, then select your network, or Manual SSID for a hidden network. Password input is masked, credentials are RAM-only (lost when power is removed), and not captured in the diagnostic log. Open networks use an empty password; use a trusted network. After a successful connection open Web panel → Start web panel, then use the displayed private IP and session token in the browser. Alternatively choose Private AP: the dashboard creates a random WPA2 password and starts the web gateway. Connect the phone/PC to that SSID. Stop web panel or disconnect when done. Do not expose port 80 or publish tokens. No Internet/cloud relay is provided.
+
+When a connected scooter has no confirmed speed, the appearance/language settings remain blocked; the connectivity-only menu requires a stationary acknowledgement. A confirmed moving/nonstationary scooter closes these menus. Keep the scooter parked whenever managing connections. BLE and Wi-Fi concurrency, actual GATT behavior, and network authentication must be verified on physical hardware.
+
+Tests exercise touchscreen navigation, explicit BLE selection/address type, disconnect, Wi-Fi form including masked input and validation, gateway controls, stationary acknowledgement, and motion guard through actual LVGL widgets. Radio scans use asynchronous operations; BLE worker remains separate from LVGL.

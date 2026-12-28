@@ -1,11 +1,11 @@
 # Dashboardy — PURE Air6 Ultra / Kinetic R2
 
-Development firmware for the independent 480×320 secondary cockpit. **v0.2.2 DEV — hardware validation pending.** It does not replace the original instrument cluster or modify scooter firmware.
+Development firmware for the independent 480×320 secondary cockpit. **v0.2.3 DEV — touch validated on rev2 in 0.2.2; new radio UI awaits hardware validation.** It does not replace the original instrument cluster or modify scooter firmware.
 
 Target: **Waveshare ESP32-S3-Touch-LCD-3.5 rev 2.0** (not 3.5B). SPI ST7796 320×480 in landscape, FT6336 touch, 16 MB flash, 8 MB PSRAM. LVGL 9.2.2, Arduino-ESP32 2.x, PlatformIO. Kinetic PRO (blue/violet), Kinetic SPORT (ice/copper) and independent APEX (asymmetric speed/data tiles) are selectable via the settings gear.
 
 ## Quick start: BLE–Wi-Fi research
-After first USB flash, open serial at 115200 and type `wifi ap`. Join the printed WPA2 network, open the printed private HTTP address and enter the printed session token. Scan, connect to your own scooter, discover, read and export JSON. See [gateway and NFC instructions](docs/GATEWAY.md).
+On the touchscreen open Settings → BLE / Wi-Fi (see [connectivity](docs/CONNECTIVITY.md)). Alternatively, open serial at 115200 and type `wifi ap`. Join the printed WPA2 network, open the printed private HTTP address and enter the printed session token. Scan, connect to your own scooter, discover, read and export JSON. See [gateway and NFC instructions](docs/GATEWAY.md).
 
 ## What exists
 - Native LVGL cockpit with a larger speed readout; three layouts / palettes, English–Deutsch–Polski settings and NVS persistence; live values only appear when verified, and simulated readings are explicitly marked DEMO.

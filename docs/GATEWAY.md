@@ -1,6 +1,7 @@
-# Dashboardy 0.2.2 DEV: BLE–Wi-Fi research gateway
+# Dashboardy 0.2.3 DEV: BLE–Wi-Fi research gateway
 
 ## First use (bench only)
+Use the touchscreen Settings → BLE / Wi-Fi / Web panel as described in [CONNECTIVITY.md](CONNECTIVITY.md), or the equivalent USB commands below.
 1. Use the Waveshare ESP32-S3-Touch-LCD-3.5 rev 2.0, powered by USB. Back up previous firmware/settings. Flash the matching merged development image at 0x0; app-only firmware.bin is for a trusted OTA installation, not first flash.
 2. Open USB serial at 115200 baud. Type `wifi ap`. The console prints a unique SSID, random WPA2 password, address (normally http://192.168.4.1) and 128-bit session token. Credentials are not stored or exported. Connect phone/PC to that private Wi-Fi. The AP has no internet; remain connected when the OS asks. Browse to the printed address; enter the token.
 3. Alternative: `wifi set SSID|password`, wait for `wifi status` to show the station IP, then `gateway start`. This is local HTTP on the selected LAN; a random token protects every API request but HTTP is not encrypted. Prefer the WPA2 private AP. Never expose port 80, forward it, or use an untrusted network. No cloud relay or remote-write API.

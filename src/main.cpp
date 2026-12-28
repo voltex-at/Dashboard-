@@ -22,7 +22,7 @@ static constexpr char RELEASE_PUBLIC_KEY_PEM[]="";
 #include "release_version.h"
 #endif
 #ifndef DASHBOARD_VERSION
-#define DASHBOARD_VERSION "0.2.2"
+#define DASHBOARD_VERSION "0.2.3"
 #endif
 constexpr const char* BOARD_ID="waveshare_s3_lcd35_v2";
 TelemetryStore live;
@@ -33,6 +33,67 @@ String input;
 bool overflow=false;
 uint32_t lastRefresh=0;
 String wifiSsid,wifiPass;
+UiWifiSnapshot wifiUi{};
+uint32_t wifiStarted=0;
+bool wifiScanRunning=false;
+char apName[33]{},apPass[25]{};
+
+void wifiForget(){
+  gateway_stop();WiFi.softAPdisconnect(true);WiFi.disconnect(true,true);WiFi.mode(WIFI_OFF);
+  wifiSsid="";wifiPass="";memset(apName,0,sizeof(apName));memset(apPass,0,sizeof(apPass));
+  if(wifiScanRunning){wifiScanRunning=false;WiFi.scanDelete();}
+  wifiUi=UiWifiSnapshot{};
+}
+bool wifiAp(bool print){
+  wifiForget();WiFi.mode(WIFI_AP);
+  uint8_t raw[12];esp_fill_random(raw,sizeof(raw));constexpr char digits[]="0123456789abcdef";
+  for(size_t i=0;i<sizeof(raw);++i){apPass[i*2]=digits[raw[i]>>4];apPass[i*2+1]=digits[raw[i]&15];}
+  snprintf(apName,sizeof(apName),"Dashboardy-%04X",unsigned(ESP.getEfuseMac()&0xffff));
+  if(!WiFi.softAP(apName,apPass,1,0,2)){wifiForget();wifiUi.phase=UiRadioPhase::Error;return false;}
+  wifiUi.phase=UiRadioPhase::Ready;
+  if(print)Serial.printf("Private Wi-Fi AP SSID: %s  WPA2 password: %s\n",apName,apPass);
+  if(!gateway_start(DASHBOARD_VERSION)){wifiUi.phase=UiRadioPhase::Error;return false;}
+  if(print)gateway_print_access();return true;
+}
+void wifiScan(){
+  if(wifiScanRunning||wifiUi.phase==UiRadioPhase::Connecting)return;
+  if(WiFi.getMode()&WIFI_AP){wifiUi.phase=UiRadioPhase::Error;return;}
+  if(WiFi.getMode()==WIFI_OFF)WiFi.mode(WIFI_STA);
+  WiFi.scanDelete();wifiUi.count=0;memset(wifiUi.networks,0,sizeof(wifiUi.networks));
+  int result=WiFi.scanNetworks(true,false);wifiScanRunning=result==WIFI_SCAN_RUNNING||result>=0;
+  wifiUi.phase=wifiScanRunning?UiRadioPhase::Scanning:UiRadioPhase::Error;
+}
+void wifiUiTick(){
+  if(wifiScanRunning){
+    int n=WiFi.scanComplete();
+    if(n!=WIFI_SCAN_RUNNING){
+      wifiScanRunning=false;
+      if(n<0)wifiUi.phase=UiRadioPhase::Error;
+      else{
+        for(int i=0;i<n&&wifiUi.count<UI_NETWORK_MAX;i++){
+          String name=WiFi.SSID(i);if(!name.length()||name.length()>32)continue;
+          bool dup=false;for(uint8_t j=0;j<wifiUi.count;j++)if(name==wifiUi.networks[j].ssid){dup=true;break;}
+          if(dup)continue;
+          auto& item=wifiUi.networks[wifiUi.count++];strlcpy(item.ssid,name.c_str(),sizeof(item.ssid));
+          item.rssi=WiFi.RSSI(i);item.secured=WiFi.encryptionType(i)!=WIFI_AUTH_OPEN;
+        }
+        wifiUi.phase=UiRadioPhase::Ready;
+      }
+      WiFi.scanDelete();
+    }
+  }
+  wifiUi.connected=WiFi.status()==WL_CONNECTED;wifiUi.ap=(WiFi.getMode()&WIFI_AP)&&apName[0];
+  if(wifiUi.phase==UiRadioPhase::Connecting){
+    if(wifiUi.connected)wifiUi.phase=UiRadioPhase::Ready;
+    else if(millis()-wifiStarted>25000){WiFi.disconnect(false,false);wifiUi.phase=UiRadioPhase::Error;}
+  }
+  memset(wifiUi.ssid,0,sizeof(wifiUi.ssid));memset(wifiUi.ip,0,sizeof(wifiUi.ip));
+  memset(wifiUi.ap_password,0,sizeof(wifiUi.ap_password));memset(wifiUi.token,0,sizeof(wifiUi.token));
+  if(wifiUi.ap){strlcpy(wifiUi.ssid,apName,sizeof(wifiUi.ssid));strlcpy(wifiUi.ap_password,apPass,sizeof(wifiUi.ap_password));strlcpy(wifiUi.ip,WiFi.softAPIP().toString().c_str(),sizeof(wifiUi.ip));}
+  else if(wifiUi.connected){strlcpy(wifiUi.ssid,WiFi.SSID().c_str(),sizeof(wifiUi.ssid));strlcpy(wifiUi.ip,WiFi.localIP().toString().c_str(),sizeof(wifiUi.ip));}
+  wifiUi.gateway=gateway_active();if(wifiUi.gateway)gateway_local_token(wifiUi.token,sizeof(wifiUi.token));
+}
+
 
 void help(){
   Serial.println("Dashboardy " DASHBOARD_VERSION " | Kinetic | Waveshare 3.5 rev2");
@@ -53,7 +114,25 @@ void selectLanguage(UiLanguage value){saveUiPreferences({selected.theme,value});
 void connectWifi(){
   if(!wifiSsid.length())return;
   WiFi.mode(WIFI_STA);WiFi.begin(wifiSsid.c_str(),wifiPass.c_str());
+  wifiUi.phase=UiRadioPhase::Connecting;wifiStarted=millis();
   configTzTime("CET-1CEST,M3.5.0,M10.5.0/3","pool.ntp.org","time.cloudflare.com");
+}
+bool wifiConnect(const char* ssid,const char* password){
+  if(!ui_wifi_credentials_valid(ssid,password)||wifiScanRunning)return false;
+  gateway_stop();WiFi.softAPdisconnect(true);memset(apName,0,sizeof(apName));memset(apPass,0,sizeof(apPass));
+  wifiSsid=ssid;wifiPass=password;connectWifi();return true;
+}
+void networkAction(const UiNetAction& a){
+  switch(a.kind){
+    case UiNetKind::BleScan:case UiNetKind::BleConnect:case UiNetKind::BleDisconnect:pure_ble_ui_request(a);break;
+    case UiNetKind::WifiScan:wifiScan();break;
+    case UiNetKind::WifiConnect:if(!wifiConnect(a.ssid,a.password))wifiUi.phase=UiRadioPhase::Error;break;
+    case UiNetKind::WifiDisconnect:wifiForget();break;
+    case UiNetKind::WifiAp:wifiAp(false);break;
+    case UiNetKind::GatewayStart:if(!gateway_start(DASHBOARD_VERSION))wifiUi.phase=UiRadioPhase::Error;break;
+    case UiNetKind::GatewayStop:gateway_stop();break;
+    default:break;
+  }
 }
 void process(String line){
   line.trim();
@@ -82,25 +161,15 @@ void process(String line){
   if(line.startsWith("wifi set ")){
     const int split=line.indexOf('|',9);
     if(split<=9||line.length()-split-1>63||split-9>32){Serial.println("Invalid Wi-Fi input");return;}
-    wifiSsid=line.substring(9,split);wifiPass=line.substring(split+1);
-    // Credentials remain in device RAM; never print them or persist them.
-    gateway_stop();WiFi.softAPdisconnect(true);connectWifi();Serial.println("Wi-Fi connection requested (RAM only); once connected, gateway start");return;
+    String ssid=line.substring(9,split),pass=line.substring(split+1);
+    if(!wifiConnect(ssid.c_str(),pass.c_str())){Serial.println("Invalid Wi-Fi input or scan in progress");return;}
+    Serial.println("Wi-Fi connection requested (RAM only); once connected, gateway start");return;
   }
-  if(line=="wifi ap"){
-    gateway_stop();WiFi.disconnect(true,true);WiFi.mode(WIFI_AP);
-    char pass[25];uint8_t raw[12];esp_fill_random(raw,sizeof(raw));
-    constexpr char digits[]="0123456789abcdef";
-    for(size_t i=0;i<sizeof(raw);++i){pass[i*2]=digits[raw[i]>>4];pass[i*2+1]=digits[raw[i]&15];}pass[24]=0;
-    char name[32];snprintf(name,sizeof(name),"Dashboardy-%04X",unsigned(ESP.getEfuseMac()&0xffff));
-    if(!WiFi.softAP(name,pass,1,0,2)){Serial.println("Wi-Fi AP failed");return;}
-    Serial.printf("Private Wi-Fi AP SSID: %s  WPA2 password: %s\n",name,pass);
-    if(gateway_start(DASHBOARD_VERSION))gateway_print_access();else Serial.println("Gateway failed to start");
-    return;
-  }
+  if(line=="wifi ap"){if(!wifiAp(true))Serial.println("Wi-Fi AP/gateway failed");return;}
   if(line=="gateway start"){if(gateway_start(DASHBOARD_VERSION))gateway_print_access();else Serial.println("Connect Wi-Fi first or use wifi ap");return;}
   if(line=="gateway stop"){gateway_stop();Serial.println("Gateway stopped");return;}
   if(line=="gateway status"){gateway_print_access();return;}
-  if(line=="wifi forget"){gateway_stop();WiFi.softAPdisconnect(true);WiFi.disconnect(true,true);WiFi.mode(WIFI_OFF);wifiSsid="";wifiPass="";return;}
+  if(line=="wifi forget"){wifiForget();return;}
   if(line=="wifi status"){Serial.printf("Wi-Fi mode=%d STA=%s AP=%s\n",int(WiFi.getMode()),WiFi.localIP().toString().c_str(),WiFi.softAPIP().toString().c_str());return;}
   if(line=="ota status"){
     const auto s=ota_status();Serial.printf("OTA state=%u progress=%u version=%s message=%s\n",unsigned(s.state),s.progress,s.availableVersion,s.message);return;
@@ -157,10 +226,11 @@ void loop(){
   const uint32_t now=millis();
   live.set_connected(pure_ble_connected());
   if(displayOk){
-    if(now-lastRefresh>=100){lastRefresh=now;ui_update(demo?demoData(now):live.snapshot(now));}
+    if(now-lastRefresh>=100){lastRefresh=now;wifiUiTick();ui_update(demo?demoData(now):live.snapshot(now));ui_set_networks(pure_ble_ui_snapshot(),wifiUi);}
     lv_timer_handler();
     UiPreferences requested;
     if(ui_take_preferences_change(requested))saveUiPreferences(requested);
+    UiNetAction action{};if(ui_take_net_action(action))networkAction(action);memset(&action,0,sizeof(action));
   }
   delay(5);
 }

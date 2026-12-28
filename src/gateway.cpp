@@ -113,3 +113,8 @@ void gateway_print_access(){
   Serial.printf("Gateway http://%s  session token: %s\n",address().c_str(),token);
   Serial.println("Local private network only; do not forward port 80. Token is RAM-only.");
 }
+bool gateway_local_token(char* out,size_t size){
+  if(!out||size<33)return false;
+  out[0]=0;if(!enabled.load())return false;
+  strlcpy(out,token,size);return true;
+}

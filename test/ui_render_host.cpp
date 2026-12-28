@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <string>
+#include <vector>
 LV_FONT_DECLARE(dash_text_12);
 LV_FONT_DECLARE(dash_text_16);
 LV_FONT_DECLARE(dash_speed_84);
@@ -27,6 +28,10 @@ static void save(const std::string& path){
     FILE*f=fopen(path.c_str(),"wb");assert(f);
     fprintf(f,"P6\n480 320\n255\n");
     for(auto p:screen){unsigned char rgb[3]={(unsigned char)(((p>>11)&31)*255/31),(unsigned char)(((p>>5)&63)*255/63),(unsigned char)((p&31)*255/31)};fwrite(rgb,1,3,f);}fclose(f);
+}
+static void collect_textareas(lv_obj_t* root,std::vector<lv_obj_t*>& result){
+    if(lv_obj_check_type(root,&lv_textarea_class))result.push_back(root);
+    for(uint32_t i=0;i<lv_obj_get_child_count(root);++i)collect_textareas(lv_obj_get_child(root,i),result);
 }
 int main(int argc,char**argv){
     const std::string out=argc==2?argv[1]:"/tmp";
@@ -60,5 +65,25 @@ int main(int argc,char**argv){
     t.speed_kmh=0;ui_update(t);frame(d);click(d,324,18);click(d,91,112);click(d,91,207);click(d,312,280);
     assert(ui_take_preferences_change(result));assert(result.theme==KineticTheme::Pro && result.language==UiLanguage::English);
     ui_set_preferences(result);t.speed_kmh=150;t.battery_pct=100;t.power_w=1200;t.avg_kmh=99.9f;ui_update(t);frame(d);save(out+"/extreme.ppm");
-    puts("PASS: native LVGL all nine layouts, Polish/German glyphs, touch selection/cancel/apply, moving/unknown-speed guard, extreme readings");
+    // Connectivity pages are real LVGL: tap BLE, scan, select an explicit address and type.
+    ui_update(Telemetry{});frame(d);UiBleSnapshot b{};UiWifiSnapshot w{};UiNetAction a{};
+    ui_set_networks(b,w);click(d,324,18);click(d,221,24);save(out+"/ble-idle.ppm");
+    click(d,100,95);assert(ui_take_net_action(a)&&a.kind==UiNetKind::BleScan);
+    b.count=1;b.phase=UiRadioPhase::Ready;strcpy(b.devices[0].name,"TEST Pure");strcpy(b.devices[0].address,"02:01:02:03:04:05");b.devices[0].address_type=1;b.devices[0].rssi=-55;
+    ui_set_networks(b,w);frame(d);save(out+"/ble-scan.ppm");click(d,200,137);
+    assert(ui_take_net_action(a)&&a.kind==UiNetKind::BleConnect&&a.address_type==1&&strcmp(a.address,"02:01:02:03:04:05")==0);
+    b.connected=true;ui_set_networks(b,w);t.valid_mask=0;ui_update(t);frame(d);click(d,350,95);assert(ui_take_net_action(a)&&a.kind==UiNetKind::BleDisconnect);
+    click(d,443,25);click(d,324,18);save(out+"/connections-confirm.ppm");click(d,230,191);click(d,230,192); // parked confirmation, then WLAN menu
+    save(out+"/wifi-idle.ppm");click(d,80,95);assert(ui_take_net_action(a)&&a.kind==UiNetKind::WifiScan);
+    w.count=1;w.phase=UiRadioPhase::Ready;strcpy(w.networks[0].ssid,"Bench WiFi");w.networks[0].secured=true;w.networks[0].rssi=-44;
+    ui_set_networks(b,w);frame(d);save(out+"/wifi-scan.ppm");click(d,200,137);frame(d);
+    std::vector<lv_obj_t*> fields;collect_textareas(lv_screen_active(),fields);assert(fields.size()==2);assert(lv_textarea_get_password_mode(fields[1]));
+    assert(strcmp(lv_textarea_get_text(fields[0]),"Bench WiFi")==0);click(d,360,25);assert(!ui_take_net_action(a));
+    lv_textarea_set_text(fields[1],"bench-test-password");frame(d);save(out+"/wifi-keyboard.ppm");click(d,360,25);
+    assert(ui_take_net_action(a)&&a.kind==UiNetKind::WifiConnect&&strcmp(a.ssid,"Bench WiFi")==0&&strcmp(a.password,"bench-test-password")==0);
+    assert(!ui_take_net_action(a));w.connected=true;strcpy(w.ssid,"Bench WiFi");strcpy(w.ip,"192.168.1.23");ui_set_networks(b,w);frame(d);click(d,220,286);click(d,320,286);
+    assert(ui_take_net_action(a)&&a.kind==UiNetKind::GatewayStart);w.gateway=true;strcpy(w.token,"00000000000000000000000000000000");ui_set_networks(b,w);frame(d);save(out+"/web-access.ppm");
+    click(d,320,286);assert(ui_take_net_action(a)&&a.kind==UiNetKind::GatewayStop);
+    t.valid_mask=T_SPEED;t.speed_kmh=20;ui_update(t);frame(d);click(d,324,18);click(d,80,95);assert(!ui_take_net_action(a));
+    puts("PASS: native LVGL layouts, glyphs, settings, BLE scan/select/disconnect, guarded connectivity, Wi-Fi scan/password, gateway controls");
 }

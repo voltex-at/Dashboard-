@@ -24,19 +24,23 @@
 namespace {
 enum class Operation : uint8_t {
     Scan, Target, Connect, Gatt, Read, ReadAll, Subscribe, Disconnect, Clear, Status,
-    DecodeEnable, DecodeDisable
+    DecodeEnable, DecodeDisable, Pair
 };
 struct Request {
     Operation op;
     char first[37];
     char second[37];
     esp_ble_addr_type_t address_type;
+    bool ui;
 };
 struct Log {
     char line[384];
 };
 QueueHandle_t requests = nullptr;
 QueueHandle_t logs = nullptr;
+QueueHandle_t scan_snapshot = nullptr;
+std::atomic<bool> ui_pending{false};
+std::atomic<UiRadioPhase> ui_phase{UiRadioPhase::Idle};
 std::atomic<uint32_t> dropped{0};
 std::atomic<bool> link_up{false};
 std::atomic<bool> candidate_enabled{false};
@@ -143,15 +147,16 @@ bool initRadio() {
 }
 
 void scan() {
+    ui_phase.store(UiRadioPhase::Scanning);
     if (connected()) {
         logf("BLE ERROR disconnect target before scanning");
-        return;
+        ui_phase.store(UiRadioPhase::Error);return;
     }
     initRadio();
     BLEScan* scanner = BLEDevice::getScan();
     if (!scanner) {
         logf("BLE ERROR cannot obtain scanner");
-        return;
+        ui_phase.store(UiRadioPhase::Error);return;
     }
     scanner->setActiveScan(true); // standard discovery scan requests; no ATT writes.
     scanner->setInterval(160);
@@ -160,7 +165,8 @@ void scan() {
     BLEScanResults results = scanner->start(5, false);
     int count = results.getCount();
     // Bound console output in dense RF environments.
-    int report = std::min(count, 20);
+    int report = std::min(count, int(UI_NETWORK_MAX));
+    UiBleSnapshot snapshot{};snapshot.count=uint8_t(report);
     std::vector<std::pair<int, int>> order;
     order.reserve(count);
     for (int i = 0; i < count; ++i) {
@@ -178,28 +184,35 @@ void scan() {
              d.getAddress().toString().c_str(),
              static_cast<unsigned int>(d.getAddressType()),
              d.getRSSI(), name.c_str());
+        auto& item=snapshot.devices[i];
+        strlcpy(item.name,name.c_str(),sizeof(item.name));
+        strlcpy(item.address,d.getAddress().toString().c_str(),sizeof(item.address));
+        item.address_type=static_cast<uint8_t>(d.getAddressType());item.rssi=d.getRSSI();
         // UUIDs and properties are enumerated after explicit connection.
     }
+    if(scan_snapshot)xQueueOverwrite(scan_snapshot,&snapshot);
+    ui_phase.store(UiRadioPhase::Ready);
     scanner->clearResults();
     logf("BLE SCAN finished: total=%d reported=%d; select your own device explicitly",
          count, report);
 }
 
 void connect() {
+    ui_phase.store(UiRadioPhase::Connecting);
     if (!target[0]) {
         logf("BLE ERROR no target; use ble target <MAC> [public|random]");
-        return;
+        ui_phase.store(UiRadioPhase::Error);return;
     }
     if (connected()) {
         logf("BLE ERROR already connected");
-        return;
+        ui_phase.store(UiRadioPhase::Ready);return;
     }
     initRadio();
     if (!client) {
         client = BLEDevice::createClient();
         if (!client) {
             logf("BLE ERROR cannot create client");
-            return;
+            ui_phase.store(UiRadioPhase::Error);return;
         }
         client->setClientCallbacks(&client_callbacks);
     }
@@ -210,8 +223,9 @@ void connect() {
     if (!client->connect(BLEAddress(std::string(target)), target_type)) {
         link_up.store(false);
         logf("BLE ERROR connection failed; close official app and check address/type");
-        return;
+        ui_phase.store(UiRadioPhase::Error);return;
     }
+    ui_phase.store(UiRadioPhase::Ready);
     logf("BLE CONNECTED; use ble gatt to enumerate");
 }
 
@@ -348,6 +362,10 @@ void runWorker(void*) {
             logf("BLE TARGET %s selected; use ble connect explicitly", target);
             break;
         case Operation::Connect: connect(); break;
+        case Operation::Pair:
+            if(connected()){ui_phase.store(UiRadioPhase::Error);break;}
+            strlcpy(target,req.first,sizeof(target));target_type=req.address_type;
+            connect();break;
         case Operation::Gatt: gatt(); break;
         case Operation::Read: read(req); break;
         case Operation::ReadAll: readAll(); break;
@@ -355,7 +373,7 @@ void runWorker(void*) {
         case Operation::Disconnect:
             if (connected()) client->disconnect();
             else logf("BLE already disconnected");
-            break;
+            ui_phase.store(UiRadioPhase::Idle);break;
         case Operation::Clear:
             if (connected()) {
                 logf("BLE ERROR disconnect before clearing target");
@@ -383,6 +401,7 @@ void runWorker(void*) {
             logf("BLE CANDIDATE parser disabled");
             break;
         }
+        if(req.ui)ui_pending.store(false);
     }
 }
 
@@ -427,10 +446,13 @@ void pure_ble_begin() {
     if (requests) return;
     requests = xQueueCreate(6, sizeof(Request));
     logs = xQueueCreate(48, sizeof(Log));
-    if (!requests || !logs ||
+    scan_snapshot=xQueueCreate(1,sizeof(UiBleSnapshot));
+    if (!requests || !logs || !scan_snapshot ||
         xTaskCreate(runWorker, "pureBLE", 8192, nullptr, 1, nullptr) != pdPASS) {
         if (requests) vQueueDelete(requests);
         if (logs) vQueueDelete(logs);
+        if(scan_snapshot)vQueueDelete(scan_snapshot);
+        scan_snapshot=nullptr;
         requests = nullptr;
         logs = nullptr;
         Serial.println("BLE ERROR diagnostics allocation failed (radio not started)");
@@ -508,3 +530,23 @@ bool pure_ble_command(const String& command) {
 }
 
 bool pure_ble_connected() { return link_up.load(); }
+
+UiBleSnapshot pure_ble_ui_snapshot(){
+    UiBleSnapshot out{};if(scan_snapshot)xQueuePeek(scan_snapshot,&out,0);
+    out.connected=link_up.load();out.phase=ui_phase.load();
+    if(ui_pending.load()&&out.phase!=UiRadioPhase::Scanning&&out.phase!=UiRadioPhase::Connecting)out.phase=UiRadioPhase::Connecting;
+    return out;
+}
+bool pure_ble_ui_request(const UiNetAction& action){
+    Request req{};req.ui=true;
+    switch(action.kind){
+      case UiNetKind::BleScan:req.op=Operation::Scan;break;
+      case UiNetKind::BleDisconnect:req.op=Operation::Disconnect;break;
+      case UiNetKind::BleConnect:
+        if(!validAddress(String(action.address))||action.address_type>3)return false;
+        req.op=Operation::Pair;strlcpy(req.first,action.address,sizeof(req.first));req.address_type=static_cast<esp_ble_addr_type_t>(action.address_type);break;
+      default:return false;
+    }
+    bool expected=false;if(!ui_pending.compare_exchange_strong(expected,true))return false;
+    if(!enqueue(req)){ui_pending.store(false);ui_phase.store(UiRadioPhase::Error);return false;}return true;
+}

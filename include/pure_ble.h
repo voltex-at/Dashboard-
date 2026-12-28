@@ -12,3 +12,6 @@ bool pure_ble_connected();
 
 enum class BleSubmit { Invalid, Busy, Accepted };
 BleSubmit pure_ble_submit(const String& command);
+#include "ui_connectivity.h"
+UiBleSnapshot pure_ble_ui_snapshot();
+bool pure_ble_ui_request(const UiNetAction& action);
