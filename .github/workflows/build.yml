@@ -19,6 +19,7 @@ jobs:
       - run: g++ -std=c++17 -Wall -Wextra -Werror -Iinclude test/zyd_candidate_rx_test.cpp -o /tmp/zyd_candidate_test && /tmp/zyd_candidate_test
       - run: python -m py_compile scripts/release_manifest.py
       - run: pio run -e waveshare_s3_lcd35_v2
+      - run: python scripts/merge_usb_image.py --output dist/firmware-merged.bin
       - uses: actions/upload-artifact@v4
         with:
           name: Dashboardy-DEV-waveshare-s3-35-v2
@@ -26,4 +27,5 @@ jobs:
             .pio/build/waveshare_s3_lcd35_v2/firmware.bin
             .pio/build/waveshare_s3_lcd35_v2/bootloader.bin
             .pio/build/waveshare_s3_lcd35_v2/partitions.bin
+            dist/firmware-merged.bin
           if-no-files-found: error

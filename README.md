@@ -21,7 +21,7 @@ Only after checking board identity, compiling successfully and backing up the or
 pio run -e waveshare_s3_lcd35_v2 -t upload
 pio device monitor -b 115200
 ```
-Initial USB flash includes a new partition layout. Do not use the 3.5B image or overwrite an existing installation without a backup. This DEV source is not yet a validated release binary.
+A successful CI build publishes firmware-merged.bin for initial USB flashing at 0x0 (only the matching board). firmware.bin is the app-only OTA image; never flash it at 0x0. Initial USB flash includes a new partition layout. Do not use the 3.5B image or overwrite an existing installation without a backup. This DEV source is not yet a validated release binary.
 
 ## Serial commands
 - `theme pro`, `theme sport` — appearance saved to NVS.

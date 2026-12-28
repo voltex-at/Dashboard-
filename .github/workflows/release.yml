@@ -66,14 +66,15 @@ jobs:
           mkdir -p dist
           cp .pio/build/waveshare_s3_lcd35_v2/firmware.bin dist/firmware.bin
           python scripts/release_manifest.py --version "$VERSION" --board waveshare_s3_lcd35_v2 --firmware dist/firmware.bin --signing-key "$RUNNER_TEMP/dashboardy-signing.pem" --output dist/ota.json
-          sha256sum dist/firmware.bin > dist/SHA256SUMS
+          python scripts/merge_usb_image.py --output dist/firmware-merged.bin
+          (cd dist && sha256sum firmware.bin firmware-merged.bin > SHA256SUMS)
       - name: Publish explicitly approved release
         env:
           VERSION: ${{ inputs.version }}
           GH_TOKEN: ${{ github.token }}
         run: |
           # gh refuses an existing release; do not overwrite a published binary.
-          gh release create "v$VERSION" dist/firmware.bin dist/ota.json dist/SHA256SUMS --target "$GITHUB_SHA" --title "Dashboardy v$VERSION" --generate-notes --latest
+          gh release create "v$VERSION" dist/firmware.bin dist/firmware-merged.bin dist/ota.json dist/SHA256SUMS --target "$GITHUB_SHA" --title "Dashboardy v$VERSION" --generate-notes --latest
       - name: Clean key material
         if: always()
         run: rm -f "$RUNNER_TEMP/dashboardy-signing.pem" "$RUNNER_TEMP/dashboardy-ca.pem" "$RUNNER_TEMP/dashboardy-public.pem" include/ota_trust.h
