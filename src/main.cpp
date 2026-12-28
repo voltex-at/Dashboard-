@@ -22,7 +22,7 @@ static constexpr char RELEASE_PUBLIC_KEY_PEM[]="";
 #include "release_version.h"
 #endif
 #ifndef DASHBOARD_VERSION
-#define DASHBOARD_VERSION "0.2.1"
+#define DASHBOARD_VERSION "0.2.2"
 #endif
 constexpr const char* BOARD_ID="waveshare_s3_lcd35_v2";
 TelemetryStore live;
@@ -37,6 +37,7 @@ String wifiSsid,wifiPass;
 void help(){
   Serial.println("Dashboardy " DASHBOARD_VERSION " | Kinetic | Waveshare 3.5 rev2");
   Serial.println("help | theme pro | theme sport | theme apex | lang en | lang de | lang pl | demo on | demo off | wifi set <SSID>|<password> | wifi forget | wifi status");
+  Serial.println("touch status | touch trace on | touch trace off | touch map 0..7 | touch reinit");
   Serial.println("ota check | ota status | ota install PARKED_POWERED | ota reboot PARKED_POWERED");
   Serial.println("BLE: ble scan | ble target | ble connect | ble gatt | ble readall | ble read | ble subscribe");
   Serial.println("wifi ap | gateway start | gateway stop | gateway status");
@@ -58,6 +59,15 @@ void process(String line){
   line.trim();
   if(pure_ble_command(line)||nfc_command(line))return;
   if(line=="help"){help();return;}
+  if(line=="touch status"){board_touch_status();return;}
+  if(line=="touch trace on"||line=="touch trace off"){board_touch_trace(line=="touch trace on");return;}
+  if(line=="touch reinit"){Serial.println(board_touch_reinit()?"TOUCH reinit OK":"TOUCH reinit FAIL");return;}
+  if(line.startsWith("touch map ")){
+    if(line.length()!=11||line[10]<'0'||line[10]>'7'){Serial.println("Use touch map 0..7");return;}
+    uint8_t mode=uint8_t(line[10]-'0');
+    if(board_touch_set_map(mode)&&prefsOk&&prefs.putUChar("touch_map",mode)!=1)Serial.println("Touch map save failed");
+    return;
+  }
   if(line=="theme pro"){selectTheme(KineticTheme::Pro);return;}
   if(line=="theme sport"){selectTheme(KineticTheme::Sport);return;}
   if(line=="theme apex"){selectTheme(KineticTheme::Apex);return;}
@@ -118,7 +128,12 @@ void setup(){
   displayOk=board_display_begin();
   prefsOk=prefs.begin("dashboard",false);
   if(prefsOk){uint8_t packed=prefs.getUChar("ui_config",prefs.getBool("sport",false)?1:0);selected=(packed&0xf0)?ui_preferences_decode(255,255):ui_preferences_decode(packed&3,(packed>>2)&3);}
-  if(displayOk){ui_set_preferences(selected);ui_init();ui_set_demo(false);}
+  if(displayOk){
+    uint8_t map=prefsOk?prefs.getUChar("touch_map",0):0;
+    if(map>7)map=0;
+    board_touch_set_map(map);
+    ui_set_preferences(selected);ui_init();ui_set_demo(false);
+  }
   capture_begin();
   pure_ble_begin();
   WiFi.persistent(false);

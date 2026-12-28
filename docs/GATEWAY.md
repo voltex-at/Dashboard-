@@ -1,4 +1,4 @@
-# Dashboardy 0.2.1 DEV: BLE–Wi-Fi research gateway
+# Dashboardy 0.2.2 DEV: BLE–Wi-Fi research gateway
 
 ## First use (bench only)
 1. Use the Waveshare ESP32-S3-Touch-LCD-3.5 rev 2.0, powered by USB. Back up previous firmware/settings. Flash the matching merged development image at 0x0; app-only firmware.bin is for a trusted OTA installation, not first flash.

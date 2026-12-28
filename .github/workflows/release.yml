@@ -66,6 +66,7 @@ jobs:
           g++ -std=c++17 -Wall -Wextra -Werror -Iinclude test/capture_ring_test.cpp -o /tmp/capture_ring_test && /tmp/capture_ring_test
           g++ -std=c++17 -Wall -Wextra -Werror -Iinclude test/pn532_frame_test.cpp -o /tmp/pn532_test && /tmp/pn532_test
           g++ -std=c++17 -Wall -Wextra -Werror -Iinclude test/ui_preferences_test.cpp -o /tmp/ui_preferences_test && /tmp/ui_preferences_test
+          g++ -std=c++17 -Wall -Wextra -Werror -Iinclude test/touch_frame_test.cpp -o /tmp/touch_frame_test && /tmp/touch_frame_test
       - run: pio run -e waveshare_s3_lcd35_v2
       - run: bash scripts/render_ui_host.sh dist/ui
       - name: Sign release manifest

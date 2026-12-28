@@ -1,6 +1,6 @@
 # Dashboardy — PURE Air6 Ultra / Kinetic R2
 
-Development firmware for the independent 480×320 secondary cockpit. **v0.2.1 DEV — hardware validation pending.** It does not replace the original instrument cluster or modify scooter firmware.
+Development firmware for the independent 480×320 secondary cockpit. **v0.2.2 DEV — hardware validation pending.** It does not replace the original instrument cluster or modify scooter firmware.
 
 Target: **Waveshare ESP32-S3-Touch-LCD-3.5 rev 2.0** (not 3.5B). SPI ST7796 320×480 in landscape, FT6336 touch, 16 MB flash, 8 MB PSRAM. LVGL 9.2.2, Arduino-ESP32 2.x, PlatformIO. Kinetic PRO (blue/violet), Kinetic SPORT (ice/copper) and independent APEX (asymmetric speed/data tiles) are selectable via the settings gear.
 
@@ -25,6 +25,9 @@ pio run -e waveshare_s3_lcd35_v2 -t upload
 pio device monitor -b 115200
 ```
 A successful CI build publishes firmware-merged.bin for initial USB flashing at 0x0 (only the matching board). firmware.bin is the app-only OTA image; never flash it at 0x0. Initial USB flash includes a new partition layout. Do not use the 3.5B image or overwrite an existing installation without a backup. This DEV source is not yet a validated release binary.
+
+## Touch troubleshooting
+See [touch diagnostics and calibration](docs/TOUCH.md). 0.2.2 uses a full FT6x36 frame, a vendor/chip probe, and selectable coordinate transforms.
 
 ## Serial commands
 - `theme pro`, `theme sport`, `theme apex`; `lang en`, `lang de`, `lang pl` — appearance and language saved to NVS. On-screen gear is available when disconnected, in DEMO, or with a confirmed near-zero speed.
