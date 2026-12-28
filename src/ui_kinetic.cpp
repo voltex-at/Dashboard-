@@ -5,6 +5,10 @@
 #include <cstring>
 #include <ctime>
 
+LV_FONT_DECLARE(dash_text_12);
+LV_FONT_DECLARE(dash_text_16);
+LV_FONT_DECLARE(dash_speed_84);
+
 namespace {
 constexpr uint32_t BG = 0x091321;
 constexpr uint32_t TEXT = 0xF5F8FF;
@@ -16,10 +20,22 @@ struct Palette { uint32_t ice, transition, warm; };
 constexpr Palette PRO{0x55D7FF, 0x7C9DFB, 0xB477FF};
 constexpr Palette SPORT{0x54DAF2, 0xA8D8CF, 0xF6AF6D};
 Palette palette = PRO;
+constexpr Palette APEX{0x5EF0B7,0x68C4FF,0xF5C45A};
 bool demo_enabled = false;
+UiPreferences preferences{KineticTheme::Pro,UiLanguage::English};
+UiPreferences draft=preferences;
+bool pending=false,can_settings=true;
+Telemetry last_telemetry{};
+lv_obj_t* settings=nullptr;
+lv_obj_t* choices[6]{};
+const char* tr(const char* en,const char* de,const char* pl) {
+    return preferences.language==UiLanguage::German?de:preferences.language==UiLanguage::Polish?pl:en;
+}
+bool apex(){return preferences.theme==KineticTheme::Apex;}
+
 
 #if LV_FONT_MONTSERRAT_12
-const lv_font_t* F12 = &lv_font_montserrat_12;
+const lv_font_t* F12 = &dash_text_12;
 #else
 const lv_font_t* F12 = LV_FONT_DEFAULT;
 #endif
@@ -29,7 +45,7 @@ const lv_font_t* F14 = &lv_font_montserrat_14;
 const lv_font_t* F14 = LV_FONT_DEFAULT;
 #endif
 #if LV_FONT_MONTSERRAT_16
-const lv_font_t* F16 = &lv_font_montserrat_16;
+const lv_font_t* F16 = &dash_text_16;
 #else
 const lv_font_t* F16 = LV_FONT_DEFAULT;
 #endif
@@ -149,6 +165,21 @@ Pen get_pen(lv_event_t* e) {
 }
 void backdrop(lv_event_t* e) {
     Pen p=get_pen(e);
+    if(apex()){
+        // Independent, asymmetric instrument cluster: wide speed module plus two data tiles.
+        rect(p,9,44,240,220,0x0F2230,16,0x284758);
+        rect(p,257,44,214,106,0x122B39,12,0x2F5362);
+        rect(p,257,157,214,107,0x122B39,12,0x2F5362);
+        rect(p,9,272,462,44,0x122332,10,0x2F4655);
+        for(int i=1;i<4;i++)line(p,{i*119,279},{i*119,310},0x304A59);
+        line(p,{14,37},{466,37},0x365568);
+        rect(p,19,53,4,43,palette.ice,2);
+        rect(p,266,52,4,35,palette.ice,2);
+        rect(p,266,165,4,35,palette.transition,2);
+        rect(p,17,220,224,33,0x193847,7,0x365A6A);
+        for(int i=0;i<3;i++)rect(p,226+i*6,56,3,14,palette.ice,1);
+        return;
+    }
     // Flat central sections and convex inset panels, all native LVGL draw tasks.
     rect(p,9,108,462,123,0x111F35);
     const P upper[]={{151,78},{329,78},{365,108},{115,108}};
@@ -225,7 +256,9 @@ Gauge batteryGauge,motorGauge,speedGauge;
 void draw_gauge(lv_event_t* e) {
     auto* g=static_cast<Gauge*>(lv_event_get_user_data(e));
     Pen p=get_pen(e);
-    if(g->kind==2) {
+    if(g->kind==3 || g->kind==4) {
+        for(int i=0;i<10;i++)rect(p,i*17,0,14,7,i<g->count?(g->kind==3?palette.ice:palette.transition):TRACK,2);
+    } else if(g->kind==2) {
         for(int i=0;i<20;++i) {
             int x=i*8;
             const P bar[]={{x+2,0},{x+7,0},{x+4,8},{x,8}};
@@ -301,6 +334,55 @@ struct Ui {
     lv_obj_t* volts=nullptr; lv_obj_t* amps=nullptr; lv_obj_t* range=nullptr;
     lv_obj_t* trip=nullptr; lv_obj_t* odo=nullptr; lv_obj_t* avg=nullptr; lv_obj_t* temp=nullptr;
 } u;
+void close_settings(){
+    if(settings){lv_obj_delete(settings);settings=nullptr;}
+}
+void refresh_choice_styles(){
+    for(int i=0;i<6;i++)if(choices[i]){
+        int val=i<3?static_cast<int>(draft.theme):static_cast<int>(draft.language);
+        bool selected=(i%3)==val;
+        lv_obj_set_style_bg_color(choices[i],lv_color_hex(selected?0x23617B:0x182B41),0);
+        lv_obj_set_style_border_color(choices[i],lv_color_hex(selected?palette.ice:0x3B526D),0);
+    }
+}
+lv_obj_t* action(lv_obj_t* parent,int x,int y,int w,int h,const char* caption,lv_event_cb_t event,void* data=nullptr,const lv_font_t* font=F16){
+    auto* b=lv_button_create(parent);lv_obj_remove_style_all(b);
+    lv_obj_set_pos(b,x,y);lv_obj_set_size(b,w,h);
+    lv_obj_set_style_bg_opa(b,LV_OPA_COVER,0);lv_obj_set_style_bg_color(b,lv_color_hex(0x182B41),0);
+    lv_obj_set_style_radius(b,8,0);lv_obj_set_style_border_width(b,1,0);lv_obj_set_style_border_color(b,lv_color_hex(0x3B526D),0);
+    auto* l=label(b,0,0,w,font,TEXT,caption,LV_TEXT_ALIGN_CENTER);lv_obj_center(l);
+    lv_obj_add_event_cb(b,event,LV_EVENT_CLICKED,data);
+    return b;
+}
+void choose(lv_event_t* e){
+    int i=static_cast<int>(reinterpret_cast<intptr_t>(lv_event_get_user_data(e)));
+    if(i<3)draft.theme=static_cast<KineticTheme>(i);else draft.language=static_cast<UiLanguage>(i-3);
+    refresh_choice_styles();
+}
+void settings_back(lv_event_t*){close_settings();}
+void settings_apply(lv_event_t*){
+    if(can_settings){pending=true;}
+    close_settings();
+}
+void open_settings(lv_event_t*){
+    if(!can_settings||settings)return;
+    draft=preferences;
+    settings=panel(u.root,0,0,480,320);
+    lv_obj_set_style_bg_opa(settings,LV_OPA_COVER,0);lv_obj_set_style_bg_color(settings,lv_color_hex(BG),0);
+    lv_obj_add_flag(settings,LV_OBJ_FLAG_CLICKABLE);
+    label(settings,16,13,350,F16,palette.ice,tr("SETTINGS","EINSTELLUNGEN","USTAWIENIA"));
+    action(settings,413,8,51,35,LV_SYMBOL_CLOSE,settings_back,nullptr,LV_FONT_DEFAULT);
+    label(settings,16,59,440,F16,MUTED,tr("Dashboard design","Dashboard-Design","Wygląd kokpitu"));
+    const char* names[]={"Kinetic PRO","Kinetic SPORT","APEX"};
+    for(int i=0;i<3;i++) choices[i]=action(settings,16+i*151,85,145,54,names[i],choose,reinterpret_cast<void*>(static_cast<intptr_t>(i)));
+    label(settings,16,158,440,F16,MUTED,tr("Language","Sprache","Język"));
+    const char* langs[]={"English","Deutsch","Polski"};
+    for(int i=0;i<3;i++)choices[i+3]=action(settings,16+i*151,184,145,49,langs[i],choose,reinterpret_cast<void*>(static_cast<intptr_t>(i+3)));
+    action(settings,16,258,148,48,tr("Cancel","Abbrechen","Anuluj"),settings_back);
+    auto* apply=action(settings,177,258,287,48,tr("Apply","Übernehmen","Zastosuj"),settings_apply);
+    lv_obj_set_style_bg_color(apply,lv_color_hex(0x235975),0);
+    refresh_choice_styles();
+}
 bool available(const Telemetry& t,uint32_t bit,float v=0) {
     return t.connected && (t.valid_mask & bit)!=0 && std::isfinite(v);
 }
@@ -323,10 +405,9 @@ void clock_update() {
 }
 
 void ui_init() {
-    // Reinitialization is harmless; useful after display wake or profile reset.
     lv_obj_t* screen=lv_screen_active();
     if(u.root) lv_obj_delete(u.root);
-    u=Ui{};
+    settings=nullptr;u=Ui{};
     lv_obj_set_style_bg_color(screen,lv_color_hex(BG),LV_PART_MAIN);
     lv_obj_set_style_bg_opa(screen,LV_OPA_COVER,LV_PART_MAIN);
     lv_obj_remove_flag(screen,LV_OBJ_FLAG_SCROLLABLE);
@@ -335,49 +416,78 @@ void ui_init() {
     lv_obj_set_style_bg_opa(u.root,LV_OPA_COVER,LV_PART_MAIN);
     u.background=panel(u.root,0,0,480,320);
     lv_obj_add_event_cb(u.background,backdrop,LV_EVENT_DRAW_MAIN,nullptr);
-    u.clock=label(u.root,14,9,75,F16,UNAVAILABLE,"--:--");
-    u.mode=label(u.root,176,10,113,F16,demo_enabled?0xF6AF6D:UNAVAILABLE,demo_enabled?"DEMO":"OFFLINE",LV_TEXT_ALIGN_CENTER);
+    u.clock=label(u.root,14,10,75,F16,UNAVAILABLE,"--:--");
+    u.mode=label(u.root,168,10,133,F16,demo_enabled?0xF6AF6D:UNAVAILABLE,demo_enabled?"DEMO":tr("OFFLINE","OFFLINE","OFFLINE"),LV_TEXT_ALIGN_CENTER);
     create_icon(Left,u.root,94,9,26,21); create_icon(Right,u.root,355,9,26,21);
     create_icon(Ble,u.root,402,7,17,24); create_icon(Lamp,u.root,440,8,30,22);
-    label(u.root,30,86,115,F12,MUTED,"BATTERY");
-    u.battery=label(u.root,25,102,100,F28,UNAVAILABLE,"--%");
-    create_icon(Battery,u.root,111,113,29,15);
-    label(u.root,347,86,105,F12,MUTED,"MOTOR",LV_TEXT_ALIGN_RIGHT);
-    u.power=label(u.root,340,104,121,F22,UNAVAILABLE,"-- W",LV_TEXT_ALIGN_RIGHT);
-    create_gauge(speedGauge,2,u.root,160,91,160,10);
-    label(u.root,153,102,19,F12,UNAVAILABLE,"0");
-    label(u.root,302,102,25,F12,UNAVAILABLE,"40",LV_TEXT_ALIGN_RIGHT);
-    label(u.root,179,119,122,F14,MUTED,"SPEED",LV_TEXT_ALIGN_CENTER);
-    u.speed=label(u.root,169,137,142,F48,UNAVAILABLE,"--",LV_TEXT_ALIGN_CENTER);
-    label(u.root,167,194,146,F16,MUTED,"km/h",LV_TEXT_ALIGN_CENTER);
-    create_gauge(batteryGauge,0,u.root,20,145,78,70);
-    create_gauge(motorGauge,1,u.root,382,145,78,70);
-    label(u.root,107,144,31,F12,UNAVAILABLE,"100");
-    label(u.root,107,207,31,F12,UNAVAILABLE,"0");
-    label(u.root,343,144,37,F12,UNAVAILABLE,"1.2kW",LV_TEXT_ALIGN_RIGHT);
-    label(u.root,343,207,37,F12,UNAVAILABLE,"0",LV_TEXT_ALIGN_RIGHT);
-    u.volts=label(u.root,30,220,112,F22,UNAVAILABLE,"-- V",LV_TEXT_ALIGN_CENTER);
-    u.amps=label(u.root,338,220,112,F22,UNAVAILABLE,"-- A",LV_TEXT_ALIGN_CENTER);
-    label(u.root,168,239,58,F12,MUTED,"RANGE");
-    u.range=label(u.root,222,235,86,F16,UNAVAILABLE,"-- km",LV_TEXT_ALIGN_RIGHT);
-    label(u.root,16,277,95,F12,MUTED,"TRIP");
-    label(u.root,130,277,95,F12,MUTED,"ODO");
-    label(u.root,250,277,95,F12,MUTED,"AVG");
+    action(u.root,306,2,39,32,LV_SYMBOL_SETTINGS,open_settings,nullptr, &lv_font_montserrat_22);
+    const char* batt=tr("BATTERY","AKKU","AKUMULATOR");
+    const char* motor=tr("MOTOR","MOTOR","SILNIK");
+    const char* speed=tr("SPEED","TEMPO","PRĘDKOŚĆ");
+    const char* range=tr("RANGE","REICHWEITE","ZASIĘG");
+    if(apex()){
+        label(u.root,30,61,195,F16,MUTED,speed);
+        u.speed=label(u.root,19,75,220,&dash_speed_84,UNAVAILABLE,"--",LV_TEXT_ALIGN_CENTER);
+        label(u.root,25,167,210,F16,MUTED,"km/h",LV_TEXT_ALIGN_CENTER);
+        create_gauge(speedGauge,2,u.root,50,194,160,10);
+        label(u.root,32,229,100,F12,MUTED,range);
+        u.range=label(u.root,137,226,91,F18,UNAVAILABLE,"-- km",LV_TEXT_ALIGN_RIGHT);
+        label(u.root,282,54,170,F12,MUTED,batt);
+        u.battery=label(u.root,280,71,126,&lv_font_montserrat_32,UNAVAILABLE,"--%");
+        create_icon(Battery,u.root,431,72,29,15);
+        u.volts=label(u.root,280,109,175,F18,UNAVAILABLE,"-- V");
+        create_gauge(batteryGauge,3,u.root,281,134,170,8);
+        label(u.root,282,166,170,F12,MUTED,motor);
+        u.power=label(u.root,279,182,179,&lv_font_montserrat_32,UNAVAILABLE,"-- W");
+        u.amps=label(u.root,281,219,173,F18,UNAVAILABLE,"-- A");
+        create_gauge(motorGauge,4,u.root,281,248,170,8);
+    } else {
+        label(u.root,30,84,120,F12,MUTED,batt);
+        u.battery=label(u.root,25,100,100,&lv_font_montserrat_32,UNAVAILABLE,"--%");
+        create_icon(Battery,u.root,115,113,29,15);
+        label(u.root,345,84,110,F12,MUTED,motor,LV_TEXT_ALIGN_RIGHT);
+        u.power=label(u.root,325,101,135,F28,UNAVAILABLE,"-- W",LV_TEXT_ALIGN_RIGHT);
+        create_gauge(speedGauge,2,u.root,160,91,160,10);
+        label(u.root,153,102,19,F12,UNAVAILABLE,"0");
+        label(u.root,302,102,25,F12,UNAVAILABLE,"40",LV_TEXT_ALIGN_RIGHT);
+        label(u.root,165,113,150,F12,MUTED,speed,LV_TEXT_ALIGN_CENTER);
+        u.speed=label(u.root,160,124,160,&dash_speed_84,UNAVAILABLE,"--",LV_TEXT_ALIGN_CENTER);
+        label(u.root,167,210,146,F16,MUTED,"km/h",LV_TEXT_ALIGN_CENTER);
+        create_gauge(batteryGauge,0,u.root,20,145,78,70);
+        create_gauge(motorGauge,1,u.root,382,145,78,70);
+        label(u.root,107,144,31,F12,UNAVAILABLE,"100");
+        label(u.root,107,207,31,F12,UNAVAILABLE,"0");
+        label(u.root,340,144,40,F12,UNAVAILABLE,"1.2kW",LV_TEXT_ALIGN_RIGHT);
+        label(u.root,343,207,37,F12,UNAVAILABLE,"0",LV_TEXT_ALIGN_RIGHT);
+        u.volts=label(u.root,30,220,112,F22,UNAVAILABLE,"-- V",LV_TEXT_ALIGN_CENTER);
+        u.amps=label(u.root,338,220,112,F22,UNAVAILABLE,"-- A",LV_TEXT_ALIGN_CENTER);
+        label(u.root,162,239,80,F12,MUTED,range);
+        u.range=label(u.root,240,235,74,F16,UNAVAILABLE,"-- km",LV_TEXT_ALIGN_RIGHT);
+    }
+    label(u.root,16,277,100,F12,MUTED,tr("TRIP","STRECKE","TRASA"));
+    label(u.root,130,277,105,F12,MUTED,tr("ODO","GESAMT","PRZEBIEG"));
+    label(u.root,250,277,105,F12,MUTED,tr("AVG","MITTEL","ŚREDNIA"));
     label(u.root,370,277,80,F12,MUTED,"TEMP");
     u.trip=label(u.root,16,294,94,F18,UNAVAILABLE,"-- km");
     u.odo=label(u.root,130,294,103,F18,UNAVAILABLE,"-- km");
-    u.avg=label(u.root,250,294,103,F18,UNAVAILABLE,"-- km/h");
+    u.avg=label(u.root,250,294,110,F18,UNAVAILABLE,"-- km/h");
     u.temp=label(u.root,370,294,80,F18,UNAVAILABLE,"--\xC2\xB0" "C");
     create_icon(Temp,u.root,453,283,14,25);
     clock_update();
 }
-
 void ui_update(const Telemetry& t) {
+    last_telemetry=t;
     if(!u.root) return;
+    can_settings=ui_settings_allowed(demo_enabled,t.connected,(t.valid_mask&T_SPEED)!=0,t.speed_kmh);
+    if(!can_settings && settings)close_settings();
     const bool speed=available(t,T_SPEED,t.speed_kmh), battery=available(t,T_BATTERY,t.battery_pct);
     const bool power=available(t,T_POWER,t.power_w), temp=available(t,T_TEMP,t.temp_c);
+    const lv_font_t* speedFont=(!apex()&&speed&&t.speed_kmh>=99.5f)?F48:&dash_speed_84;
+    if(lv_obj_get_style_text_font(u.speed,0)!=speedFont)lv_obj_set_style_text_font(u.speed,speedFont,0);
     number(u.speed,t.speed_kmh,speed,"%.0f");
     number(u.battery,t.battery_pct,battery,"%.0f%%","--%");
+    const lv_font_t* powerFont=power&&fabsf(t.power_w)>=999.5f?F22:(apex()?&lv_font_montserrat_32:F28);
+    if(lv_obj_get_style_text_font(u.power,0)!=powerFont)lv_obj_set_style_text_font(u.power,powerFont,0);
     number(u.power,t.power_w,power,"%.0f W","-- W");
     number(u.volts,t.voltage_v,available(t,T_VOLTAGE,t.voltage_v),"%.1f V","-- V");
     number(u.amps,t.current_a,available(t,T_CURRENT,t.current_a),"%.1f A","-- A");
@@ -388,10 +498,10 @@ void ui_update(const Telemetry& t) {
     number(u.temp,t.temp_c,temp,"%.0f\xC2\xB0" "C","--\xC2\xB0" "C");
     if(demo_enabled) set_label(u.mode,"DEMO",0xF6AF6D);
     else if(!t.connected) set_label(u.mode,"OFFLINE",UNAVAILABLE);
-    else if(!t.valid_mask) set_label(u.mode,"NO DATA",UNAVAILABLE);
-    else if(!available(t,T_MODE) || t.mode<0 || t.mode>2) set_label(u.mode,"MODE --",UNAVAILABLE);
+    else if(!t.valid_mask) set_label(u.mode,tr("NO DATA","KEINE DATEN","BRAK DANYCH"),UNAVAILABLE);
+    else if(!available(t,T_MODE) || t.mode<0 || t.mode>2) set_label(u.mode,tr("MODE --","MODUS --","TRYB --"),UNAVAILABLE);
     else {
-        const char* modes[]={"ECO","NORMAL","SPORT"};
+        const char* modes[]={"ECO",tr("NORMAL","NORMAL","NORMALNY"),"SPORT"};
         set_label(u.mode,modes[t.mode]);
     }
     update_gauge(speedGauge,speed?t.speed_kmh/40.0f:0,20);
@@ -407,14 +517,20 @@ void ui_update(const Telemetry& t) {
     clock_update();
 }
 
-void ui_set_theme(KineticTheme theme) {
-    palette=theme==KineticTheme::Sport?SPORT:PRO;
-    if(!u.root) return;
-    lv_obj_invalidate(u.background);
-    lv_obj_invalidate(speedGauge.obj); lv_obj_invalidate(batteryGauge.obj); lv_obj_invalidate(motorGauge.obj);
-    lv_obj_invalidate(icons[Ble].obj);
+void ui_set_preferences(UiPreferences requested){
+    requested=ui_preferences_decode(static_cast<uint8_t>(requested.theme),static_cast<uint8_t>(requested.language));
+    if(ui_preferences_equal(preferences,requested))return;
+    preferences=requested;
+    palette=apex()?APEX:(preferences.theme==KineticTheme::Sport?SPORT:PRO);
+    if(u.root){ui_init();ui_update(last_telemetry);}
 }
-
+void ui_set_theme(KineticTheme theme){ui_set_preferences({theme,preferences.language});}
+void ui_set_language(UiLanguage language){ui_set_preferences({preferences.theme,language});}
+UiPreferences ui_get_preferences(){return preferences;}
+bool ui_take_preferences_change(UiPreferences& result){
+    if(!pending)return false;
+    pending=false;result=draft;return true;
+}
 void ui_set_demo(bool enabled) {
     if(demo_enabled==enabled) return;
     demo_enabled=enabled;

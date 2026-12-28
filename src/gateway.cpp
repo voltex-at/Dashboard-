@@ -3,6 +3,7 @@
 #include "capture.h"
 #include "pure_ble.h"
 #include "nfc.h"
+#include "ota.h"
 #include <WiFi.h>
 #include <WebServer.h>
 #include <ArduinoJson.h>
@@ -52,6 +53,9 @@ void run(void*){
   server.on("/api/status",HTTP_GET,[&](){
     headers(server);if(!authorized(server))return;
     JsonDocument doc;doc["version"]=fwVersion;doc["session"]=sessionId;doc["connected"]=pure_ble_connected();doc["latest"]=capture_latest();doc["ip"]=address();doc["nfc"]=nfc_status();
+    const auto ota=ota_status();auto otaObj=doc["ota"].to<JsonObject>();
+    otaObj["state"]=static_cast<uint8_t>(ota.state);otaObj["progress"]=ota.progress;
+    otaObj["available"]=ota.availableVersion;otaObj["message"]=ota.message;
     String s;serializeJson(doc,s);server.send(200,"application/json",s);
   });
   server.on("/api/logs",HTTP_GET,[&](){

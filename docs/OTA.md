@@ -86,3 +86,34 @@ Current status: implementation and signing script provided; TLS with real GitHub
 ## Manual GitHub release workflow
 
 The `.github/workflows/release.yml` workflow is manual-only, on main, and requires the hardware-tested checkbox. Configure a protected GitHub environment named `stable-release` with appropriate approval rules and two environment secrets: `DASHBOARDY_SIGNING_KEY` (private ECDSA PEM, never commit it) and `DASHBOARDY_ROOT_CA_BUNDLE` (current approved root CA PEM bundle). The workflow embeds the **derived public key** and CA, builds the exact numeric version, signs the manifest and publishes assets. Never enable the workflow before provisioning and confirming the trust material. CI development artifacts intentionally contain no private or public trust key and cannot accept OTA. The initial trusted factory firmware must be flashed by USB using the same public key; the signed release also includes firmware-merged.bin for first USB installation at offset 0x0. This image includes the bootloader, partition table, initial OTA data and application. It must never be used for OTA.
+
+## 0.2.1 — provision, then build a signed candidate
+
+There is no production private key or CA committed in this public repository.
+Provision from an administrator's trusted computer. Create **stable-release**
+under Settings → Environments and restrict deployments to main; configure
+review/approval protection before running the script. Supply an approved HTTPS
+CA-root PEM bundle covering GitHub and its permitted asset hosts (maximum
+48 KB for the GitHub secret). Do not use the server leaf certificate or insecure
+TLS. Install and authenticate the official GitHub CLI locally, then:
+
+```sh
+bash scripts/provision_ota.sh /path/to/approved-roots.pem "$HOME/.dashboardy-keys"
+```
+
+The script refuses existing OTA secrets or keys and never rotates them
+automatically. It accepts private signing material only through stdin to the
+encrypted GitHub Secrets operation, keeps a permission-restricted local backup,
+and verifies the two secret names. If a partial upload fails, preserve the
+existing key and complete the remaining upload manually; do NOT create a new key.
+Never share the private PEM or put it in chat, logs, source control or artifacts.
+
+After provisioning, run **Signed Dashboardy candidate / release**, version
+`0.2.1`, with `publish_release=false` and `hardware_tested=false`. The
+protected job compiles trust into the firmware, tests it and signs the
+manifest. It produces an Actions artifact only; it does not change Releases.
+Use its merged binary for initial USB installation after matching the hardware
+and backing up. Run the physical acceptance plan in this document. Only then
+publish with both checkboxes true. The normal CI artifact is intentionally
+untrusted and cannot accept OTA. The diagnostic web panel displays OTA status
+only; it does not accept update/install commands.

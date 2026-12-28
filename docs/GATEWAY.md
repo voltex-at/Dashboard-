@@ -1,4 +1,4 @@
-# Dashboardy 0.2.0 DEV: BLE–Wi-Fi research gateway
+# Dashboardy 0.2.1 DEV: BLE–Wi-Fi research gateway
 
 ## First use (bench only)
 1. Use the Waveshare ESP32-S3-Touch-LCD-3.5 rev 2.0, powered by USB. Back up previous firmware/settings. Flash the matching merged development image at 0x0; app-only firmware.bin is for a trusted OTA installation, not first flash.
@@ -8,6 +8,8 @@
 5. Put annotations into the log while observing the original app/dashboard (e.g. observed SOC, light state, mode, distance). Wait for traffic; if none arrives, a proprietary app session/request may be needed. Do not send guessed packets or replay writes. If the device requires pairing/authentication, use normal manufacturer authorization; no bypass.
 6. Press **Export capture JSON** and review it locally, then attach it to the conversation. Nearby scan records are excluded by default and formatted MAC addresses redacted; raw characteristic bytes can still contain identifiers, serials or authentication-related data. Do not include private data you do not want to share. Do not upload captures to the public repository. ChatGPT does not automatically access an IP in your private network.
 7. `gateway stop` disables the HTTP service. `wifi forget` stops it and disconnects Wi-Fi/AP. Credentials and token change after reboot.
+
+The panel has an independent English / German / Polish language selector (saved locally in the browser, never the session token). Mobile BLE/GATT tables use stacked rows. The OTA state is informational only; updates cannot be triggered over HTTP.
 
 ## Diagnostics
 - Service and characteristic UUID, handle, READ/NOTIFY/INDICATE/WRITE flags.

@@ -22,13 +22,13 @@ static constexpr char RELEASE_PUBLIC_KEY_PEM[]="";
 #include "release_version.h"
 #endif
 #ifndef DASHBOARD_VERSION
-#define DASHBOARD_VERSION "0.2.0"
+#define DASHBOARD_VERSION "0.2.1"
 #endif
 constexpr const char* BOARD_ID="waveshare_s3_lcd35_v2";
 TelemetryStore live;
 Preferences prefs;
 bool displayOk=false, demo=false, prefsOk=false;
-bool sport=false;
+UiPreferences selected{KineticTheme::Pro,UiLanguage::English};
 String input;
 bool overflow=false;
 uint32_t lastRefresh=0;
@@ -36,16 +36,19 @@ String wifiSsid,wifiPass;
 
 void help(){
   Serial.println("Dashboardy " DASHBOARD_VERSION " | Kinetic | Waveshare 3.5 rev2");
-  Serial.println("help | theme pro | theme sport | demo on | demo off | wifi set <SSID>|<password> | wifi forget | wifi status");
+  Serial.println("help | theme pro | theme sport | theme apex | lang en | lang de | lang pl | demo on | demo off | wifi set <SSID>|<password> | wifi forget | wifi status");
   Serial.println("ota check | ota status | ota install PARKED_POWERED | ota reboot PARKED_POWERED");
   Serial.println("BLE: ble scan | ble target | ble connect | ble gatt | ble readall | ble read | ble subscribe");
   Serial.println("wifi ap | gateway start | gateway stop | gateway status");
   Serial.println("nfc on | nfc off | nfc enroll | nfc status | nfc clear CONFIRM");
 }
-void selectTheme(bool value){
-  sport=value;if(prefsOk)prefs.putBool("sport",sport);
-  if(displayOk)ui_set_theme(sport?KineticTheme::Sport:KineticTheme::Pro);
+void saveUiPreferences(UiPreferences value){
+  selected=ui_preferences_decode(static_cast<uint8_t>(value.theme),static_cast<uint8_t>(value.language));
+  if(prefsOk){uint8_t packed=static_cast<uint8_t>(selected.theme)|uint8_t(static_cast<uint8_t>(selected.language)<<2);if(prefs.putUChar("ui_config",packed)!=1)Serial.println("UI preference save failed");}
+  if(displayOk)ui_set_preferences(selected);
 }
+void selectTheme(KineticTheme value){saveUiPreferences({value,selected.language});}
+void selectLanguage(UiLanguage value){saveUiPreferences({selected.theme,value});}
 void connectWifi(){
   if(!wifiSsid.length())return;
   WiFi.mode(WIFI_STA);WiFi.begin(wifiSsid.c_str(),wifiPass.c_str());
@@ -55,8 +58,12 @@ void process(String line){
   line.trim();
   if(pure_ble_command(line)||nfc_command(line))return;
   if(line=="help"){help();return;}
-  if(line=="theme pro"){selectTheme(false);return;}
-  if(line=="theme sport"){selectTheme(true);return;}
+  if(line=="theme pro"){selectTheme(KineticTheme::Pro);return;}
+  if(line=="theme sport"){selectTheme(KineticTheme::Sport);return;}
+  if(line=="theme apex"){selectTheme(KineticTheme::Apex);return;}
+  if(line=="lang en"){selectLanguage(UiLanguage::English);return;}
+  if(line=="lang de"){selectLanguage(UiLanguage::German);return;}
+  if(line=="lang pl"){selectLanguage(UiLanguage::Polish);return;}
   if(line=="demo on"||line=="demo off"){
     demo=line=="demo on";if(displayOk)ui_set_demo(demo);
     Serial.println(demo?"DEMO: simulated values, not scooter data":"LIVE: only confirmed readings");
@@ -109,8 +116,9 @@ Telemetry demoData(uint32_t now){
 void setup(){
   Serial.begin(115200);delay(250);
   displayOk=board_display_begin();
-  prefsOk=prefs.begin("dashboard",false);if(prefsOk)sport=prefs.getBool("sport",false);
-  if(displayOk){ui_init();ui_set_theme(sport?KineticTheme::Sport:KineticTheme::Pro);ui_set_demo(false);}
+  prefsOk=prefs.begin("dashboard",false);
+  if(prefsOk){uint8_t packed=prefs.getUChar("ui_config",prefs.getBool("sport",false)?1:0);selected=(packed&0xf0)?ui_preferences_decode(255,255):ui_preferences_decode(packed&3,(packed>>2)&3);}
+  if(displayOk){ui_set_preferences(selected);ui_init();ui_set_demo(false);}
   capture_begin();
   pure_ble_begin();
   WiFi.persistent(false);
@@ -136,6 +144,8 @@ void loop(){
   if(displayOk){
     if(now-lastRefresh>=100){lastRefresh=now;ui_update(demo?demoData(now):live.snapshot(now));}
     lv_timer_handler();
+    UiPreferences requested;
+    if(ui_take_preferences_change(requested))saveUiPreferences(requested);
   }
   delay(5);
 }

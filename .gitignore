@@ -8,3 +8,6 @@ __pycache__/
 include/ota_trust.h
 captures/
 include/release_version.h
+
+node_modules/
+dist/
