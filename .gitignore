@@ -1,0 +1,9 @@
+.pio/
+.vscode/
+__pycache__/
+*.pyc
+*.log
+*.pem
+*.key
+include/ota_trust.h
+captures/

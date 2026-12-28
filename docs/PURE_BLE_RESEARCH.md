@@ -1,0 +1,180 @@
+# Pure Air6 Ultra BLE integration — discovery first
+
+Research date: 2026-12-28. Target: Pure Air6 Ultra Suspension, Austrian/EU model.
+The current firmware does **not** claim a verified Pure protocol, or transmit
+proprietary scooter requests. It has a manual GATT diagnostic client.
+
+## Evidence and confidence
+
+| Capability | Confidence for target | Next step |
+|---|---|---|
+| Bluetooth and companion app | Confirmed by product specification | Identify the actual advertising peripheral |
+| Speed and battery charge | Confirmed as app dashboard functions in Air6 family manual; exact-model review confirms charge | Compare captured data with factory display and app |
+| Nominal electrical specifications | Product spec: 46.8 V, 13.3 Ah, 500 W nominal / 1200 W peak motor | Do not display these as live sensor readings |
+| Motor power, battery voltage and current | Plausible; documented on unrelated ZYD/Hobbywing devices, not established on Air6 Ultra | Compare decoded voltage/current with actual target; compute W only from verified samples, identify what the current measures |
+| Temperature | Plausible on related devices; sensor identity and scale unknown | Match against captured values and external readings |
+| Trip, odometer, ride mode | Exact-model review confirms app shows odometer; related Pure protocol documents trip and mode | Capture app-visible values and correlate |
+| Indicators, headlight, brake state, faults, range, firmware, BMS cells and charging state | Air6 has some relevant physical features, but BLE exposure is unknown | Inventory GATT, correlate one feature at a time; estimate range separately if possible |
+| Supported app settings | Family docs and official app describe units, riding mode, lock, and other features | Verify actual model/version in official app; do not write unknown or unsupported controls |
+| Per-cell BMS data, ESC configuration, motor phase current | Unverified and possibly unavailable via dashboard BLE | Keep feature absent unless evidence supports it |
+
+The 41.2 V shown in the Kinetic artwork is sample data, not a measured value
+or assumed voltage limit for this 46.8 V nominal battery.
+
+### Strong hypothesis, not a compatibility guarantee
+
+The modern Pure app listing uses package name `com.zydtech.Pure`. The Pure
+support guide for Generation 3 onward references ZYD identifiers, though its
+model list omits the Air6 range. A third-party reverse-engineering project
+(ZydDash) documents ePowerFun/Hobbywing Bluetooth instruments with an F1F0
+telemetry service and F2F0 auxiliary service. Its received frames include
+speed, state of charge, battery voltage, current, temperature, trip, odometer
+and selected gear. Shared names are suggestive, not proof: vendors and firmware
+versions differ.
+
+**Stronger lead (December 24, 2026):** FlexMate
+(https://github.com/DGTLMagician/FlexMate) is a new GPL-3.0 Android project
+based on Erup, documenting and testing pairing and live BLE data on a
+Pure AIR Suspension Pro in the Netherlands (the developer's Air6 Pro+).
+Its project README explicitly limits physical testing to that model; other
+functions may be derived from the protocol/demo. It reports speed, charge,
+voltage/current-derived power, controller and motor temperatures, trip,
+odometer and gear, and describes additional diagnostic/control functionality.
+Models advertising as ZYD_ are candidate-compatible, not guaranteed.
+
+The candidate wire format reported by that project is a 25-byte frame on
+F1F0/F1F2 with AB address, subtypes 00 and 01, CRC-16/MODBUS with low byte
+first, and a signed current in 1/64 A units. This is different from ePowerFun
+documentation (current /100 and a different checksum byte order).
+The disagreement is reason to validate, not guess: even raw speed/distance
+need the companion configuration and observed unit flags, and the two
+temperatures need physical identification. The published test capture came
+from another Pure scooter (via Erup), not this Air6 Ultra.
+
+An independently authored receive-only candidate decoder in
+`include/zyd_candidate_rx.h` accepts this framed/CRC-checked format; it neither
+copies upstream software nor contains a transmitted message. Host tests use
+the published factual sample plus synthetic corrupted, split, concatenated
+and signed-field frames. It is intentionally not connected to production
+UI telemetry. The FlexMate source reports session management and keepalive
+writes; those are not implemented here, so passive GATT notification
+subscription may remain silent even on a compatible scooter.
+
+Explicit opt-in while the authorized target is connected:
+`ble decode on`, then, only if discovered, `ble subscribe f1f0 f1f2`.
+Valid frames are logged as `CANDIDATE_UNVERIFIED` with raw fields, never as
+confirmed dashboard readings. `ble decode off` disables the candidate;
+disconnect/reconnect also disables it and resets partial frame state.
+No transmitted polling, configuration, session or keepalive requests are
+generated by this candidate decoder.
+
+**Do not replay another scooter's requests.** In that project, sending a
+nominal telemetry request can also carry control and configuration values.
+Consequently, a generic polling request is not known to be safe on Pure.
+The generic discovery client does not assume UUIDs or offsets; the isolated opt-in candidate decoder does, based on the related Pure evidence above.
+No proprietary characteristic value is written, no lock/password bypass is
+attempted, and no safety/drive settings or scooter firmware are altered.
+
+## First bench capture, using the dashboard ESP32
+
+1. Park safely, scooter powered and stationary. Do not configure/test this
+   while riding. Keep the factory dashboard installed.
+2. Close the Pure app to avoid contention with possibly single-client BLE.
+   Connect a USB serial monitor (115200 baud).
+3. Type `ble scan` and wait for the results. Only select your own scooter,
+   using its advertised name/known address in a controlled environment.
+   The scan is standard active BLE discovery and reports up to 20 strongest results.
+   `addr_type=0` means public; `1` means random.
+4. Type `ble target AA:BB:CC:DD:EE:FF public` (example placeholder; use your
+   own address and observed type), then `ble connect`.
+5. Type `ble gatt`. Save the list of services, characteristics and their
+   properties (READ/NOTIFY/INDICATE/WRITE). The firmware discovers them;
+   it never probes unknown write opcodes.
+6. For a known non-sensitive READ characteristic, type
+   `ble read <service_uuid> <characteristic_uuid>`.
+   For a known notification stream, type
+   `ble subscribe <service_uuid> <characteristic_uuid>`.
+   Subscription uses only the standard Client Characteristic Configuration
+   Descriptor (CCCD); this is not a proprietary command.
+7. Save timestamped READ/NOTIFY/INDICATE entries. Logs show full payloads
+   up to 96 bytes and explicitly mark longer records as truncated.
+   If a dropped-log warning appears, capture fewer streams or repeat.
+8. With scooter stationary, observe current mode, SOC, ODO and light state.
+   Change legitimate display-only options (e.g. km/h ↔ mph) using the
+   manufacturer controls, one at a time, and record the time and app value.
+9. `ble disconnect` ends notifications; `ble clear` forgets the target.
+   Selection is RAM only; reboot never connects to a scooter automatically.
+
+If no notifications arrive, this may indicate that the scooter needs a
+specific official-app session/request. Do not send dummy bytes or replay
+traffic. Capture the official app exchange first. A failed BLE read or
+connection is not evidence that a sensor does not exist.
+
+## Alternative — Android capture with permission
+
+On an Android device under the user's control, Bluetooth HCI snoop logging
+and Wireshark can reveal the authorized app's actual ATT exchange. Android
+versions differ in their capture/export workflow. Capture only the owner's
+scooter; enable logging just for the controlled test and turn it off afterwards.
+A passive GATT inspection app such as nRF Connect can inspect the service and
+characteristic inventory without speculative writes, subject to normal
+authentication.
+
+Recommended short capture set:
+
+- Power on and connect via the official app; document exact model, app version,
+  scooter firmware version and battery percentage.
+- Capture idle app dashboard for 15–30 seconds and annotate visible values.
+- Capture a factory-approved, stationary, non-critical display-only setting
+  change in isolation, return to its original state and annotate both transitions.
+- Record multiple ordinary rides with the original dashboard/app as needed
+  (no interaction with the diagnostic device while moving), then compare
+  telemetry in a parked/safe location.
+- Export relevant frames and timestamps after removing unrelated devices,
+  BLE addresses/serial numbers, credentials, or personal identifiers.
+  Never publish complete unredacted HCI logs to a shared repository.
+
+## Decoder acceptance checklist
+
+- Match UUID and complete authenticated session behavior on the actual Air6.
+- Establish packet boundaries and lengths; BLE notification boundaries alone
+  may not correspond to complete application packets.
+- Verify checksum/CRC where applicable, sequence, endian, signedness and units.
+- Use multiple independent samples at different known values for each field.
+- Mark fields absent until validated; apply per-field staleness and invalidate
+  on BLE loss. Distinguish derived from scooter-reported values.
+- Unit-test malformed, partial, duplicated and stale packet cases with
+  anonymized recorded fixtures.
+- Do not interpret DEMO data as real data.
+- Any future outbound command needs documented purpose, exact firmware
+  compatibility and safe bench validation. Keep unsupported safety-critical
+  controls unavailable.
+
+## Sources
+
+- Pure Electric UK Air6 Ultra specification:
+  https://www.pureelectric.com/products/air-6-ultra-suspension
+- Pure Electric Austria model/specification:
+  https://www.pureelectric.at/products/air-6-ultra-suspension
+- Official manuals index, explicitly lists Air6/Pro+/Ultra:
+  https://support.pureelectric.com/en/articles/12595671-digital-product-manuals
+- Official application guide (Generation 3 onward, ZYD identifiers):
+  https://support.pureelectric.com/en/articles/12741124-how-do-i-use-the-app-generation-3-onwards
+- Official newer Pure Android app listing:
+  https://play.google.com/store/apps/details?id=com.zydtech.Pure
+- Air6 Ultra Max manual mirror (different model; corroborative family app evidence):
+  https://manuals.plus/pure-electric/pure-air-6-ultra-max-electric-scooter-manual
+- Air6 Suspension family manual mirror:
+  https://manuals.plus/pure-electric/pure-air-6-electric-scooter-manual
+- Exact-model independent review (app SOC/ODO):
+  https://www.derstandard.at/story/3000000345502/pure-air-6-ultra-suspension-e-scooter-mit-1200-watt-im-test
+- FlexMate (GPL-3.0), related Pure Air6 Pro+ NL/Suspension Pro, README and protocol:
+  https://github.com/DGTLMagician/FlexMate
+  https://github.com/DGTLMagician/FlexMate/blob/main/app/src/main/kotlin/app/flexmate/protocol/Protocol.kt
+  https://github.com/DGTLMagician/FlexMate/blob/main/app/src/test/kotlin/app/flexmate/ProtocolTest.kt
+- Erup (GPL-3.0), upstream Pure Flex app:
+  https://github.com/ouihq/Erup
+- Independent related-device protocol research (not Pure):
+  https://github.com/Ennar1991/ZydDash/blob/main/BLE_Telemetry.md
+
+Implementation note: the Arduino-ESP32 2.x GATT API can wait on stack events. The diagnostics worker keeps the display loop independent, but a failed stack exchange may require restarting the dashboard. Duplicate characteristic UUIDs are rejected as ambiguous; UUID-only discovery may not represent duplicate service instances.
