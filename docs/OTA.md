@@ -82,3 +82,7 @@ Use settings for Wi-Fi provisioning, Check for firmware update, and a separate a
 7. With rollback-enabled bootloader, deliberately fail local post-boot health check using a dedicated test build and verify rollback. If unsupported, document USB recovery rather than claiming rollback.
 
 Current status: implementation and signing script provided; TLS with real GitHub asset redirects, signed release, partition layout, bootloader rollback and update path require physical board verification.
+
+## Manual GitHub release workflow
+
+The `.github/workflows/release.yml` workflow is manual-only, on main, and requires the hardware-tested checkbox. Configure a protected GitHub environment named `stable-release` with appropriate approval rules and two environment secrets: `DASHBOARDY_SIGNING_KEY` (private ECDSA PEM, never commit it) and `DASHBOARDY_ROOT_CA_BUNDLE` (current approved root CA PEM bundle). The workflow embeds the **derived public key** and CA, builds the exact numeric version, signs the manifest and publishes assets. Never enable the workflow before provisioning and confirming the trust material. CI development artifacts intentionally contain no private or public trust key and cannot accept OTA. The initial trusted factory firmware must be flashed by USB using the same public key; the official build artifacts from the signed job are not automatic first-install images.

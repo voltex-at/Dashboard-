@@ -14,6 +14,9 @@
 static constexpr char ROOT_CA_BUNDLE_PEM[]="";
 static constexpr char RELEASE_PUBLIC_KEY_PEM[]="";
 #endif
+#if __has_include("release_version.h")
+#include "release_version.h"
+#endif
 #ifndef DASHBOARD_VERSION
 #define DASHBOARD_VERSION "0.1.0"
 #endif

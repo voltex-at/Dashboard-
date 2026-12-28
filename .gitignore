@@ -7,3 +7,4 @@ __pycache__/
 *.key
 include/ota_trust.h
 captures/
+include/release_version.h

@@ -1,0 +1,79 @@
+name: Signed Dashboardy release
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Numeric version (e.g. 0.1.1)'
+        required: true
+      hardware_tested:
+        description: 'I verified this exact revision on hardware, including OTA and USB recovery'
+        required: true
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  signed-release:
+    if: github.ref == 'refs/heads/main' && inputs.hardware_tested
+    runs-on: ubuntu-latest
+    environment: stable-release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install platformio==6.1.18
+      - name: Validate release setup and embed trust
+        env:
+          VERSION: ${{ inputs.version }}
+          SIGNING_KEY: ${{ secrets.DASHBOARDY_SIGNING_KEY }}
+          ROOT_CA_BUNDLE: ${{ secrets.DASHBOARDY_ROOT_CA_BUNDLE }}
+        run: |
+          set -eu
+          umask 077
+          python - <<'PY'
+          import json, os, re, pathlib
+          version = os.environ['VERSION']
+          if not re.fullmatch(r'(?:0|[1-9][0-9]{0,4})\.(?:0|[1-9][0-9]{0,4})\.(?:0|[1-9][0-9]{0,4})',version):
+              raise SystemExit('Invalid numeric version')
+          key = os.environ['SIGNING_KEY']
+          ca = os.environ['ROOT_CA_BUNDLE']
+          if 'PRIVATE KEY-----' not in key or 'BEGIN CERTIFICATE' not in ca:
+              raise SystemExit('Missing signing key or CA bundle; release disabled')
+          pathlib.Path(os.environ['RUNNER_TEMP'],'dashboardy-signing.pem').write_text(key)
+          pathlib.Path('include/release_version.h').write_text('#pragma once\n#define DASHBOARD_VERSION '+json.dumps(version)+'\n')
+          pathlib.Path(os.environ['RUNNER_TEMP'],'dashboardy-ca.pem').write_text(ca)
+          PY
+          openssl ec -in "$RUNNER_TEMP/dashboardy-signing.pem" -pubout -out "$RUNNER_TEMP/dashboardy-public.pem"
+          python - <<'PY'
+          import json, os, pathlib
+          d=pathlib.Path(os.environ['RUNNER_TEMP'])
+          ca=(d/'dashboardy-ca.pem').read_text()
+          pub=(d/'dashboardy-public.pem').read_text()
+          pathlib.Path('include/ota_trust.h').write_text('#pragma once\nstatic constexpr char ROOT_CA_BUNDLE_PEM[]='+json.dumps(ca)+';\nstatic constexpr char RELEASE_PUBLIC_KEY_PEM[]='+json.dumps(pub)+';\n')
+          PY
+      - name: Run unit tests
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror -Iinclude test/telemetry_test.cpp -o /tmp/telemetry_test && /tmp/telemetry_test
+          g++ -std=c++17 -Wall -Wextra -Werror -Iinclude test/zyd_candidate_rx_test.cpp -o /tmp/zyd_test && /tmp/zyd_test
+      - run: pio run -e waveshare_s3_lcd35_v2
+      - name: Sign release manifest
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          mkdir -p dist
+          cp .pio/build/waveshare_s3_lcd35_v2/firmware.bin dist/firmware.bin
+          python scripts/release_manifest.py --version "$VERSION" --board waveshare_s3_lcd35_v2 --firmware dist/firmware.bin --signing-key "$RUNNER_TEMP/dashboardy-signing.pem" --output dist/ota.json
+          sha256sum dist/firmware.bin > dist/SHA256SUMS
+      - name: Publish explicitly approved release
+        env:
+          VERSION: ${{ inputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # gh refuses an existing release; do not overwrite a published binary.
+          gh release create "v$VERSION" dist/firmware.bin dist/ota.json dist/SHA256SUMS --target "$GITHUB_SHA" --title "Dashboardy v$VERSION" --generate-notes --latest
+      - name: Clean key material
+        if: always()
+        run: rm -f "$RUNNER_TEMP/dashboardy-signing.pem" "$RUNNER_TEMP/dashboardy-ca.pem" "$RUNNER_TEMP/dashboardy-public.pem" include/ota_trust.h
