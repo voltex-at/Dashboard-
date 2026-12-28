@@ -17,12 +17,14 @@ jobs:
       - run: pip install platformio==6.1.18
       - run: g++ -std=c++17 -Wall -Wextra -Werror -Iinclude test/telemetry_test.cpp -o /tmp/telemetry_test && /tmp/telemetry_test
       - run: g++ -std=c++17 -Wall -Wextra -Werror -Iinclude test/zyd_candidate_rx_test.cpp -o /tmp/zyd_candidate_test && /tmp/zyd_candidate_test
-      - run: python -m py_compile scripts/release_manifest.py
+      - run: g++ -std=c++17 -Wall -Wextra -Werror -Iinclude test/capture_ring_test.cpp -o /tmp/capture_ring_test && /tmp/capture_ring_test
+      - run: g++ -std=c++17 -Wall -Wextra -Werror -Iinclude test/pn532_frame_test.cpp -o /tmp/pn532_test && /tmp/pn532_test
+      - run: python -m py_compile scripts/release_manifest.py scripts/merge_usb_image.py
       - run: pio run -e waveshare_s3_lcd35_v2
       - run: python scripts/merge_usb_image.py --output dist/firmware-merged.bin
       - uses: actions/upload-artifact@v4
         with:
-          name: Dashboardy-DEV-waveshare-s3-35-v2
+          name: Dashboardy-0.2.0-DEV-waveshare-s3-35-v2
           path: |
             .pio/build/waveshare_s3_lcd35_v2/firmware.bin
             .pio/build/waveshare_s3_lcd35_v2/bootloader.bin

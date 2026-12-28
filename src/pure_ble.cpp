@@ -1,4 +1,5 @@
 #include "pure_ble.h"
+#include "capture.h"
 #include "zyd_candidate_rx.h"
 
 #include <BLEDevice.h>
@@ -22,7 +23,7 @@
 // run on a worker; no blocking GATT work in the display loop or notify callback.
 namespace {
 enum class Operation : uint8_t {
-    Scan, Target, Connect, Gatt, Read, Subscribe, Disconnect, Clear, Status,
+    Scan, Target, Connect, Gatt, Read, ReadAll, Subscribe, Disconnect, Clear, Status,
     DecodeEnable, DecodeDisable
 };
 struct Request {
@@ -57,19 +58,22 @@ void logf(const char* fmt, ...) {
 }
 
 // Avoid logging an unbounded payload. If truncated, preserve its real length.
-void logPayload(const char* kind, const char* uuid, const uint8_t* data,
+void logPayload(const char* kind, const char* service, const char* uuid, const uint8_t* data,
                 size_t len) {
-    constexpr size_t kMaxCapture = 96;
-    char hex[2 * kMaxCapture + 1] = {};
+    constexpr size_t kChunk = 80, kMax = 512;
+    static std::atomic<uint32_t> nextPacket{0};
+    const uint32_t packet=++nextPacket;
+    const size_t total=std::min(len,kMax);
     constexpr char digits[] = "0123456789ABCDEF";
-    size_t take = std::min(len, kMaxCapture);
-    for (size_t i = 0; i < take; ++i) {
-        hex[2 * i] = digits[data[i] >> 4];
-        hex[2 * i + 1] = digits[data[i] & 15];
+    const uint32_t stamp=millis();
+    for(size_t offset=0;offset<total||offset==0;offset+=kChunk){
+        char hex[2*kChunk+1]{};
+        size_t take=std::min(total-offset,kChunk);
+        for(size_t i=0;i<take;++i){uint8_t v=data[offset+i];hex[2*i]=digits[v>>4];hex[2*i+1]=digits[v&15];}
+        logf("BLE %s t_ms=%lu packet=%lu service=%s uuid=%s n=%u offset=%u hex=%s%s",
+            kind,(unsigned long)stamp,(unsigned long)packet,service,uuid,(unsigned)len,(unsigned)offset,hex,len>kMax?" TRUNCATED":"");
+        if(total==0)break;
     }
-    logf("BLE %s t_ms=%lu uuid=%s n=%u hex=%s%s", kind,
-         static_cast<unsigned long>(millis()), uuid,
-         static_cast<unsigned int>(len), hex, take < len ? " TRUNCATED" : "");
 }
 
 class ClientCallbacks final : public BLEClientCallbacks {
@@ -106,7 +110,7 @@ void onNotify(BLERemoteCharacteristic* characteristic, uint8_t* data,
               size_t len, bool notification) {
     // Capture only. Never send a response, do a GATT read, or update UI here.
     auto uuid = characteristic->getUUID().toString();
-    logPayload(notification ? "NOTIFY" : "INDICATE", uuid.c_str(), data, len);
+    logPayload(notification ? "NOTIFY" : "INDICATE", characteristic->getRemoteService()->getUUID().toString().c_str(), uuid.c_str(), data, len);
     // The candidate parser is explicitly opt-in and limited to the reported
     // Pure-family characteristic. It never feeds the production UI.
     if (!candidate_enabled.load() || !link_up.load() ||
@@ -287,8 +291,31 @@ void read(const Request& req) {
         return;
     }
     std::string value = chr->readValue();
-    logPayload("READ", req.second,
+    logPayload("READ", req.first, req.second,
                reinterpret_cast<const uint8_t*>(value.data()), value.size());
+}
+
+void readAll() {
+    if(!connected()){logf("BLE ERROR not connected");return;}
+    auto* services=discoverOnce();
+    if(!services){logf("BLE ERROR no services");return;}
+    unsigned count=0;
+    logf("BLE READALL started (readable characteristics only)");
+    for(auto& sp:*services){
+        if(!connected()||count>=80)break;
+        auto* svc=sp.second;if(!svc)continue;
+        auto* chars=svc->getCharacteristicsByHandle();if(!chars)continue;
+        for(auto& cp:*chars){
+            if(!connected()||count>=80)break;
+            auto* chr=cp.second;if(!chr||!chr->canRead())continue;
+            ++count;
+            auto value=chr->readValue();
+            logPayload("READ",svc->getUUID().toString().c_str(),chr->getUUID().toString().c_str(),
+              reinterpret_cast<const uint8_t*>(value.data()),value.size());
+            vTaskDelay(pdMS_TO_TICKS(75));
+        }
+    }
+    logf("BLE READALL finished attempted=%u (empty responses may be denied)",count);
 }
 
 void subscribe(const Request& req) {
@@ -323,6 +350,7 @@ void runWorker(void*) {
         case Operation::Connect: connect(); break;
         case Operation::Gatt: gatt(); break;
         case Operation::Read: read(req); break;
+        case Operation::ReadAll: readAll(); break;
         case Operation::Subscribe: subscribe(req); break;
         case Operation::Disconnect:
             if (connected()) client->disconnect();
@@ -380,7 +408,7 @@ bool validUUID(const String& input) {
 
 void help() {
     Serial.println("BLE commands: ble scan | ble target <MAC> [public|random] | ble connect");
-    Serial.println("  ble gatt | ble read <service> <char> | ble subscribe <service> <char>");
+    Serial.println("  ble gatt | ble readall | ble read <service> <char> | ble subscribe <service> <char>");
     Serial.println("  ble decode on|off (unverified diagnostic parse only)");
     Serial.println("  ble disconnect | ble clear | ble status | ble help");
     Serial.println("BLE diagnostics only. No application-level writes, pairing bypass or auto-connect.");
@@ -415,6 +443,7 @@ void pure_ble_tick() {
     Log record{};
     for (int i = 0; i < 2; ++i) {
         if (xQueueReceive(logs, &record, 0) != pdTRUE) break;
+        capture_record(record.line);
         Serial.println(record.line);
     }
     static uint32_t last_report = 0;
@@ -422,14 +451,14 @@ void pure_ble_tick() {
     if (now - last_report >= 2000U) {
         last_report = now;
         uint32_t n = dropped.exchange(0);
-        if (n) Serial.printf("BLE WARNING dropped_logs=%lu\n", static_cast<unsigned long>(n));
+        if (n) { char summary[96];snprintf(summary,sizeof(summary),"BLE WARNING dropped_logs=%lu",static_cast<unsigned long>(n));capture_record(summary);Serial.println(summary); }
     }
 }
 
-bool pure_ble_command(const String& command) {
+BleSubmit pure_ble_submit(const String& command) {
     String line = command;
     line.trim();
-    if (line != "ble" && !line.startsWith("ble ") && !line.startsWith("ble\t")) return false;
+    if (line != "ble" && !line.startsWith("ble ") && !line.startsWith("ble\t")) return BleSubmit::Invalid;
     String args[5];
     size_t argc = 0;
     for (size_t i = 0; i < line.length();) {
@@ -437,16 +466,17 @@ bool pure_ble_command(const String& command) {
         size_t start = i;
         while (i < line.length() && !isspace(static_cast<unsigned char>(line[i]))) ++i;
         if (start == i) break;
-        if (argc == 5) { help(); return true; }
+        if (argc == 5) { return BleSubmit::Invalid; }
         args[argc++] = line.substring(start, i);
     }
-    if (argc < 2 || args[1] == "help") { help(); return true; }
+    if (argc < 2 || args[1] == "help") { return BleSubmit::Invalid; }
 
     Request req{};
     const String& verb = args[1];
     if (argc == 2 && verb == "scan") req.op = Operation::Scan;
     else if (argc == 2 && verb == "connect") req.op = Operation::Connect;
     else if (argc == 2 && verb == "gatt") req.op = Operation::Gatt;
+    else if (argc == 2 && verb == "readall") req.op = Operation::ReadAll;
     else if (argc == 2 && verb == "disconnect") req.op = Operation::Disconnect;
     else if (argc == 2 && verb == "clear") req.op = Operation::Clear;
     else if (argc == 2 && verb == "status") req.op = Operation::Status;
@@ -454,21 +484,26 @@ bool pure_ble_command(const String& command) {
         req.op = args[2] == "on" ? Operation::DecodeEnable : Operation::DecodeDisable;
     else if ((argc == 3 || argc == 4) && verb == "target") {
         if (!validAddress(args[2]) || (argc == 4 && args[3] != "public" && args[3] != "random")) {
-            help(); return true;
+            return BleSubmit::Invalid;
         }
         req.op = Operation::Target;
         req.address_type = argc == 4 && args[3] == "random" ? BLE_ADDR_TYPE_RANDOM : BLE_ADDR_TYPE_PUBLIC;
         strlcpy(req.first, args[2].c_str(), sizeof(req.first));
     } else if (argc == 4 && (verb == "read" || verb == "subscribe")) {
-        if (!validUUID(args[2]) || !validUUID(args[3])) { help(); return true; }
+        if (!validUUID(args[2]) || !validUUID(args[3])) { return BleSubmit::Invalid; }
         req.op = verb == "read" ? Operation::Read : Operation::Subscribe;
         strlcpy(req.first, args[2].c_str(), sizeof(req.first));
         strlcpy(req.second, args[3].c_str(), sizeof(req.second));
     } else {
-        help();
-        return true;
+        return BleSubmit::Invalid;
     }
-    enqueue(req);
+    return enqueue(req)?BleSubmit::Accepted:BleSubmit::Busy;
+}
+
+
+bool pure_ble_command(const String& command) {
+    if(command!="ble"&&!command.startsWith("ble ")&&!command.startsWith("ble\t"))return false;
+    if(pure_ble_submit(command)==BleSubmit::Invalid)help();
     return true;
 }
 

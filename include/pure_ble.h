@@ -9,3 +9,6 @@ bool pure_ble_command(const String& command);
 
 // Reports BLE link status only, not verified telemetry availability.
 bool pure_ble_connected();
+
+enum class BleSubmit { Invalid, Busy, Accepted };
+BleSubmit pure_ble_submit(const String& command);

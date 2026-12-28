@@ -7,6 +7,10 @@
 #include "ui_kinetic.h"
 #include "pure_ble.h"
 #include "ota.h"
+#include "capture.h"
+#include "gateway.h"
+#include "nfc.h"
+#include <esp_system.h>
 
 #if __has_include("ota_trust.h")
 #include "ota_trust.h"
@@ -18,7 +22,7 @@ static constexpr char RELEASE_PUBLIC_KEY_PEM[]="";
 #include "release_version.h"
 #endif
 #ifndef DASHBOARD_VERSION
-#define DASHBOARD_VERSION "0.1.0"
+#define DASHBOARD_VERSION "0.2.0"
 #endif
 constexpr const char* BOARD_ID="waveshare_s3_lcd35_v2";
 TelemetryStore live;
@@ -34,7 +38,9 @@ void help(){
   Serial.println("Dashboardy " DASHBOARD_VERSION " | Kinetic | Waveshare 3.5 rev2");
   Serial.println("help | theme pro | theme sport | demo on | demo off | wifi set <SSID>|<password> | wifi forget | wifi status");
   Serial.println("ota check | ota status | ota install PARKED_POWERED | ota reboot PARKED_POWERED");
-  Serial.println("BLE: ble scan / ble target / ble connect / ble gatt / ble read / ble subscribe / ble status / ble disconnect / ble clear");
+  Serial.println("BLE: ble scan | ble target | ble connect | ble gatt | ble readall | ble read | ble subscribe");
+  Serial.println("wifi ap | gateway start | gateway stop | gateway status");
+  Serial.println("nfc on | nfc off | nfc enroll | nfc status | nfc clear CONFIRM");
 }
 void selectTheme(bool value){
   sport=value;if(prefsOk)prefs.putBool("sport",sport);
@@ -47,7 +53,7 @@ void connectWifi(){
 }
 void process(String line){
   line.trim();
-  if(pure_ble_command(line))return;
+  if(pure_ble_command(line)||nfc_command(line))return;
   if(line=="help"){help();return;}
   if(line=="theme pro"){selectTheme(false);return;}
   if(line=="theme sport"){selectTheme(true);return;}
@@ -61,20 +67,34 @@ void process(String line){
     if(split<=9||line.length()-split-1>63||split-9>32){Serial.println("Invalid Wi-Fi input");return;}
     wifiSsid=line.substring(9,split);wifiPass=line.substring(split+1);
     // Credentials remain in device RAM; never print them or persist them.
-    connectWifi();Serial.println("Wi-Fi connection requested (RAM only)");return;
+    gateway_stop();WiFi.softAPdisconnect(true);connectWifi();Serial.println("Wi-Fi connection requested (RAM only); once connected, gateway start");return;
   }
-  if(line=="wifi forget"){WiFi.disconnect(true,true);wifiSsid="";wifiPass="";return;}
-  if(line=="wifi status"){Serial.println(WiFi.status()==WL_CONNECTED?"Wi-Fi connected":"Wi-Fi offline");return;}
+  if(line=="wifi ap"){
+    gateway_stop();WiFi.disconnect(true,true);WiFi.mode(WIFI_AP);
+    char pass[25];uint8_t raw[12];esp_fill_random(raw,sizeof(raw));
+    constexpr char digits[]="0123456789abcdef";
+    for(size_t i=0;i<sizeof(raw);++i){pass[i*2]=digits[raw[i]>>4];pass[i*2+1]=digits[raw[i]&15];}pass[24]=0;
+    char name[32];snprintf(name,sizeof(name),"Dashboardy-%04X",unsigned(ESP.getEfuseMac()&0xffff));
+    if(!WiFi.softAP(name,pass,1,0,2)){Serial.println("Wi-Fi AP failed");return;}
+    Serial.printf("Private Wi-Fi AP SSID: %s  WPA2 password: %s\n",name,pass);
+    if(gateway_start(DASHBOARD_VERSION))gateway_print_access();else Serial.println("Gateway failed to start");
+    return;
+  }
+  if(line=="gateway start"){if(gateway_start(DASHBOARD_VERSION))gateway_print_access();else Serial.println("Connect Wi-Fi first or use wifi ap");return;}
+  if(line=="gateway stop"){gateway_stop();Serial.println("Gateway stopped");return;}
+  if(line=="gateway status"){gateway_print_access();return;}
+  if(line=="wifi forget"){gateway_stop();WiFi.softAPdisconnect(true);WiFi.disconnect(true,true);WiFi.mode(WIFI_OFF);wifiSsid="";wifiPass="";return;}
+  if(line=="wifi status"){Serial.printf("Wi-Fi mode=%d STA=%s AP=%s\n",int(WiFi.getMode()),WiFi.localIP().toString().c_str(),WiFi.softAPIP().toString().c_str());return;}
   if(line=="ota status"){
     const auto s=ota_status();Serial.printf("OTA state=%u progress=%u version=%s message=%s\n",unsigned(s.state),s.progress,s.availableVersion,s.message);return;
   }
   if(line=="ota check"){Serial.println(ota_request_check()?"OTA check requested":"OTA check unavailable");return;}
   // Explicit bench-only consent; never install while BLE is connected or simulation is active.
   if(line=="ota install PARKED_POWERED"){
-    Serial.println((!pure_ble_connected()&&!demo&&ota_request_install(true))?"OTA install requested":"OTA install unavailable: disconnect BLE and disable demo");return;
+    Serial.println((!pure_ble_connected()&&!gateway_active()&&!demo&&ota_request_install(true))?"OTA install requested":"OTA install unavailable: disconnect BLE, stop gateway and disable demo");return;
   }
   if(line=="ota reboot PARKED_POWERED"){
-    if(!pure_ble_connected()&&!demo&&ota_request_reboot(true))return;
+    if(!pure_ble_connected()&&!gateway_active()&&!demo&&ota_request_reboot(true))return;
     Serial.println("OTA reboot refused");return;
   }
   Serial.println("Unknown command. Type help.");
@@ -91,6 +111,7 @@ void setup(){
   displayOk=board_display_begin();
   prefsOk=prefs.begin("dashboard",false);if(prefsOk)sport=prefs.getBool("sport",false);
   if(displayOk){ui_init();ui_set_theme(sport?KineticTheme::Sport:KineticTheme::Pro);ui_set_demo(false);}
+  capture_begin();
   pure_ble_begin();
   WiFi.persistent(false);
   ota_init(DASHBOARD_VERSION,BOARD_ID,ROOT_CA_BUNDLE_PEM,RELEASE_PUBLIC_KEY_PEM);
@@ -109,6 +130,7 @@ void loop(){
     }
   }
   pure_ble_tick();
+  nfc_tick();
   const uint32_t now=millis();
   live.set_connected(pure_ble_connected());
   if(displayOk){
