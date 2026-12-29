@@ -23,7 +23,7 @@ static constexpr char RELEASE_PUBLIC_KEY_PEM[]="";
 #include "release_version.h"
 #endif
 #ifndef DASHBOARD_VERSION
-#define DASHBOARD_VERSION "0.2.5"
+#define DASHBOARD_VERSION "0.2.6"
 #endif
 constexpr const char* BOARD_ID="waveshare_s3_lcd35_v2";
 Preferences prefs;
@@ -191,7 +191,7 @@ Telemetry demoData(uint32_t now){
   t.speed_kmh=19.0f+6.0f*sinf(now/1800.0f);t.battery_pct=78;
   t.voltage_v=49.2;t.current_a=8.5f;t.power_w=t.voltage_v*t.current_a;
   t.range_km=32;t.trip_km=4.8;t.odo_km=182;t.avg_kmh=18.6;t.temp_c=38;
-  t.mode=2;t.left=((now/400)%2)==0;t.headlight=true;return t;
+  t.mode=2;t.left=true;t.headlight=true;return t;
 }
 void setup(){
   Serial.begin(115200);delay(250);

@@ -1,4 +1,5 @@
 #include "ui_kinetic.h"
+#include "indicator_blink.h"
 #include <lvgl.h>
 #include <cmath>
 #include <cstdio>
@@ -26,6 +27,7 @@ UiPreferences preferences{KineticTheme::Pro,UiLanguage::English};
 UiPreferences draft=preferences;
 bool pending=false,can_settings=true;
 Telemetry last_telemetry{};
+IndicatorBlink indicatorBlink;
 lv_obj_t* settings=nullptr;
 lv_obj_t* choices[6]{};
 const char* tr(const char* en,const char* de,const char* pl) {
@@ -671,8 +673,9 @@ void ui_update(const Telemetry& t) {
     update_gauge(batteryGauge,battery?t.battery_pct/100.0f:0,10);
     // 1.2 kW is a fixed visual scale based on the stated peak rating, not a claim about the controller limit.
     update_gauge(motorGauge,power?fabsf(t.power_w)/1200.0f:0,10);
-    icon_state(Left,available(t,T_LEFT)?(t.left?1:0):-1);
-    icon_state(Right,available(t,T_RIGHT)?(t.right?1:0):-1);
+    const auto arrows=indicatorBlink.update(available(t,T_LEFT),t.left,available(t,T_RIGHT),t.right,lv_tick_get());
+    icon_state(Left,arrows.left);
+    icon_state(Right,arrows.right);
     icon_state(Ble,t.connected&&!demo_enabled?1:0);
     icon_state(Lamp,available(t,T_HEADLIGHT)?(t.headlight?1:0):-1);
     icon_state(Battery,battery?static_cast<int>(fmaxf(0,fminf(100,t.battery_pct))):-1);

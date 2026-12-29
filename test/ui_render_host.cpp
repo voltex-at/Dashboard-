@@ -57,6 +57,20 @@ int main(int argc,char**argv){
     auto live=air6_rx::snapshot(sample,true,1,100);ui_update(live);frame(d);
     assert(has_label(lv_screen_active(),"SPORT")&&has_label(lv_screen_active(),"--%")&&has_label(lv_screen_active(),"km/h TEST"));
     save(out+"/air6-live.ppm");
+    // Verify rendered RGB565 pixels inside arrow shafts, not just model values.
+    const auto leftOn=screen[19*480+110], rightOff=screen[19*480+362];
+    tick+=500;ui_update(live);frame(d);
+    const auto leftOff=screen[19*480+110];assert(leftOff!=leftOn);
+    save(out+"/air6-left-dim.ppm");
+    tick+=500;ui_update(live);frame(d);assert(screen[19*480+110]==leftOn);
+    live.left=false;live.right=true;ui_update(live);frame(d);
+    const auto rightOn=screen[19*480+362];assert(rightOn!=rightOff&&screen[19*480+110]==leftOff);
+    save(out+"/air6-right-bright.ppm");
+    tick+=500;ui_update(live);frame(d);assert(screen[19*480+362]==rightOff);
+    live.left=true;ui_update(live);frame(d);
+    assert(screen[19*480+110]==leftOn&&screen[19*480+362]==rightOn);
+    live.left=live.right=false;ui_update(live);frame(d);
+    assert(screen[19*480+110]==leftOff&&screen[19*480+362]==rightOff);
     ui_update(air6_rx::snapshot(sample,true,1,2000));frame(d);
     assert(has_label(lv_screen_active(),"NO DATA"));
     save(out+"/air6-stale.ppm");
