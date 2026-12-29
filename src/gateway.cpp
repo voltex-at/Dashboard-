@@ -65,6 +65,7 @@ void run(void*){
     if(live.valid_mask&T_RIGHT)l["right"]=live.right;else l["right"]=nullptr;
     if(live.valid_mask&T_HEADLIGHT)l["headlight"]=live.headlight;else l["headlight"]=nullptr;
     if(live.valid_mask&T_SPEED)l["speed_test"]=live.speed_kmh;else l["speed_test"]=nullptr;
+    if(live.valid_mask&T_BATTERY)l["battery_test"]=live.battery_pct;else l["battery_test"]=nullptr;
     int16_t raw=0;if(pure_ble_motion_raw(raw))l["motion_raw"]=raw;else l["motion_raw"]=nullptr;
     const auto heap=heap_snapshot();auto h=doc["heap"].to<JsonObject>();h["internal_free"]=heap.internal_free;h["internal_largest"]=heap.internal_largest;h["internal_minimum"]=heap.internal_minimum;h["psram_free"]=heap.psram_free;
     const auto ota=ota_status();auto otaObj=doc["ota"].to<JsonObject>();

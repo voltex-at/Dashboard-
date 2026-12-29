@@ -37,3 +37,5 @@ PN532 module in **I2C** mode (7-bit address 0x24). Compatible ISO14443-A test ta
 The authenticated status endpoint and translated panel show CRC-checked A0 mode, two indicators, headlight and the provisional integer speed, plus the signed uncalibrated motion word. Null/dashes indicate missing or stale data; none of these controls send proprietary writes. See [the evidence and limits](AIR6_FFF2.md).
 
 In 0.2.6 the cockpit animates the enabled indicator flags (500 ms bright / 500 ms dim). The web panel reports the enabled state, not lamp phase. The local animation is not synchronized to the physical lamps.
+
+A1 byte 9 is shown as battery (test), matching the owner’s app at 79%; validate at another charge state. Age and connection generation are checked independently of A0.

@@ -16,14 +16,33 @@ struct Sample {
   int16_t motion_raw=0;
   uint8_t display_speed=0;
 };
-inline bool parse(const uint8_t* d,size_t n,Sample& out,uint32_t generation,uint32_t now){
-  if(!d||n!=kFrameBytes||d[0]!=0xAB||d[1]!=0xA0||d[2]!=kFrameBytes)return false;
+struct BatterySample {
+  uint32_t generation=0,stamp=0;
+  uint8_t percent=0;
+  bool valid=false;
+};
+inline bool checked(const uint8_t* d,size_t n,uint8_t type){
+  if(!d||n!=kFrameBytes||d[0]!=0xAB||d[1]!=type||d[2]!=kFrameBytes)return false;
   const uint16_t wire=uint16_t(d[23])|(uint16_t(d[24])<<8);
-  if(zyd_candidate::checksum(d,23)!=wire)return false;
+  return zyd_candidate::checksum(d,23)==wire;
+}
+inline bool parse(const uint8_t* d,size_t n,Sample& out,uint32_t generation,uint32_t now){
+  if(!checked(d,n,0xA0))return false;
   const uint16_t raw=uint16_t((uint16_t(d[18])<<8)|d[19]);
   out.generation=generation;out.stamp=now;out.flags=d[6];out.valid=true;
   out.motion_raw=int16_t(zyd_candidate::wireSigned16(raw));out.display_speed=d[8];
   return true;
+}
+// A1 byte 9 was exactly 79 when the owner's official app also displayed 79%.
+// Still provisional pending comparison at another state of charge.
+inline bool parse_battery(const uint8_t* d,size_t n,BatterySample& out,uint32_t generation,uint32_t now){
+  if(!checked(d,n,0xA1)||d[9]>100)return false;
+  out.generation=generation;out.stamp=now;out.percent=d[9];out.valid=true;
+  return true;
+}
+inline void apply_battery(const BatterySample& s,Telemetry& t,uint32_t generation,uint32_t now){
+  if(!t.connected||!s.valid||s.generation!=generation||uint32_t(now-s.stamp)>kTimeoutMs)return;
+  t.valid_mask|=T_BATTERY;t.battery_pct=s.percent;t.battery_provisional=true;
 }
 inline bool fresh(const Sample& s,bool connected,uint32_t generation,uint32_t now){
   return connected&&s.valid&&s.generation==generation&&uint32_t(now-s.stamp)<=kTimeoutMs;

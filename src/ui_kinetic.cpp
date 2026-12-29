@@ -332,7 +332,7 @@ void icon_state(IconKind kind,int state) {
 struct Ui {
     lv_obj_t* root=nullptr; lv_obj_t* background=nullptr;
     lv_obj_t* clock=nullptr; lv_obj_t* mode=nullptr; lv_obj_t* speed=nullptr; lv_obj_t* speed_unit=nullptr;
-    lv_obj_t* battery=nullptr; lv_obj_t* power=nullptr;
+    lv_obj_t* battery=nullptr; lv_obj_t* battery_label=nullptr; lv_obj_t* power=nullptr;
     lv_obj_t* volts=nullptr; lv_obj_t* amps=nullptr; lv_obj_t* range=nullptr;
     lv_obj_t* trip=nullptr; lv_obj_t* odo=nullptr; lv_obj_t* avg=nullptr; lv_obj_t* temp=nullptr;
 } u;
@@ -587,7 +587,7 @@ void ui_init() {
         create_gauge(speedGauge,2,u.root,50,194,160,10);
         label(u.root,32,229,100,F12,MUTED,range);
         u.range=label(u.root,137,226,91,F18,UNAVAILABLE,"-- km",LV_TEXT_ALIGN_RIGHT);
-        label(u.root,282,54,170,F12,MUTED,batt);
+        u.battery_label=label(u.root,282,54,170,F12,MUTED,batt);
         u.battery=label(u.root,280,71,126,&lv_font_montserrat_32,UNAVAILABLE,"--%");
         create_icon(Battery,u.root,431,72,29,15);
         u.volts=label(u.root,280,109,175,F18,UNAVAILABLE,"-- V");
@@ -597,7 +597,7 @@ void ui_init() {
         u.amps=label(u.root,281,219,173,F18,UNAVAILABLE,"-- A");
         create_gauge(motorGauge,4,u.root,281,248,170,8);
     } else {
-        label(u.root,30,84,120,F12,MUTED,batt);
+        u.battery_label=label(u.root,30,84,120,F12,MUTED,batt);
         u.battery=label(u.root,25,100,100,&lv_font_montserrat_32,UNAVAILABLE,"--%");
         create_icon(Battery,u.root,115,113,29,15);
         label(u.root,345,84,110,F12,MUTED,motor,LV_TEXT_ALIGN_RIGHT);
@@ -651,6 +651,8 @@ void ui_update(const Telemetry& t) {
     number(u.speed,t.speed_kmh,speed,"%.0f");
     set_label(u.speed_unit,speed&&t.speed_provisional&&!demo_enabled?"km/h TEST":"km/h",speed&&t.speed_provisional&&!demo_enabled?0xF6AF6D:MUTED);
     number(u.battery,t.battery_pct,battery,"%.0f%%","--%");
+    const bool batteryTest=battery&&t.battery_provisional&&!demo_enabled;
+    set_label(u.battery_label,batteryTest?tr("BATTERY TEST","AKKU TEST","AKUM. TEST"):tr("BATTERY","AKKU","AKUMULATOR"),batteryTest?0xF6AF6D:MUTED);
     const lv_font_t* powerFont=power&&fabsf(t.power_w)>=999.5f?F22:(apex()?&lv_font_montserrat_32:F28);
     if(lv_obj_get_style_text_font(u.power,0)!=powerFont)lv_obj_set_style_text_font(u.power,powerFont,0);
     number(u.power,t.power_w,power,"%.0f W","-- W");

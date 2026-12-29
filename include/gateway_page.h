@@ -33,6 +33,7 @@ table{width:100%;border-collapse:collapse;font-size:12px;overflow-wrap:anywhere}
 <div><small id="live-right-label">Right indicator</small><b id="live-right">—</b></div>
 <div><small id="live-light-label">Headlight</small><b id="live-light">—</b></div>
 <div><small id="live-speed-label">Speed (test)</small><b id="live-speed">—</b></div>
+<div><small id="live-battery-label">Battery (test)</small><b id="live-battery">—</b></div>
 <div><small id="live-motion-label">Motion (raw)</small><b id="live-motion">—</b></div>
 </div><small id="live-hint">Raw motion field is not a calibrated speed.</small></section>
 <div class="grid"><section class="panel"><h2 data-i18n="gatt">GATT explorer</h2><div class="actions"><button data-cmd="ble gatt" class="primary" data-i18n="discover">Discover</button><button id="readall" data-i18n="readall">Read all readable</button></div><div class="scroll"><table><thead><tr><th data-i18n="service">Service / characteristic</th><th data-i18n="flags">Flags</th><th data-i18n="action">Action</th></tr></thead><tbody id="chars"></tbody></table></div><p data-i18n="readonly">Write flags are informational. No proprietary command transmission.</p></section>
@@ -53,17 +54,18 @@ let lang="en",lastStatus=null,firmwareVersion="0.2.6";
 try{const saved=localStorage.getItem("dashboardy-language");if(Object.hasOwn(words,saved))lang=saved}catch(e){}
 const tr=k=>words[lang][k]??words.en[k]??k;
 const liveWords={
-en:{title:"Live scooter state",mode:"Mode",left:"Left indicator",right:"Right indicator",light:"Headlight",speed:"Speed (test)",motion:"Motion (raw)",hint:"Speed checked against the original display at 0–3 km/h only. Raw motion is uncalibrated.",on:"ON",off:"OFF",modes:["ECO","NORMAL","SPORT"]},
-de:{title:"Live-Fahrzeugstatus",mode:"Fahrmodus",left:"Blinker links",right:"Blinker rechts",light:"Licht",speed:"Tempo (Test)",motion:"Bewegung (Rohwert)",hint:"Tempo nur bei 0–3 km/h geprüft. Bewegungs-Rohwert nicht kalibriert.",on:"AN",off:"AUS",modes:["ECO","NORMAL","SPORT"]},
-pl:{title:"Stan hulajnogi na żywo",mode:"Tryb jazdy",left:"Lewy migacz",right:"Prawy migacz",light:"Światła",speed:"Prędkość (test)",motion:"Ruch (surowy)",hint:"Prędkość sprawdzona tylko w zakresie 0–3 km/h. Surowy ruch nie jest skalibrowany.",on:"WŁ.",off:"WYŁ.",modes:["ECO","NORMALNY","SPORT"]}
+en:{title:"Live scooter state",mode:"Mode",left:"Left indicator",right:"Right indicator",light:"Headlight",speed:"Speed (test)",battery:"Battery (test)",motion:"Motion (raw)",hint:"Speed checked against the original display at 0–3 km/h only. Raw motion is uncalibrated.",on:"ON",off:"OFF",modes:["ECO","NORMAL","SPORT"]},
+de:{title:"Live-Fahrzeugstatus",mode:"Fahrmodus",left:"Blinker links",right:"Blinker rechts",light:"Licht",speed:"Tempo (Test)",battery:"Akku (Test)",motion:"Bewegung (Rohwert)",hint:"Tempo nur bei 0–3 km/h geprüft. Bewegungs-Rohwert nicht kalibriert.",on:"AN",off:"AUS",modes:["ECO","NORMAL","SPORT"]},
+pl:{title:"Stan hulajnogi na żywo",mode:"Tryb jazdy",left:"Lewy migacz",right:"Prawy migacz",light:"Światła",speed:"Prędkość (test)",battery:"Bateria (test)",motion:"Ruch (surowy)",hint:"Prędkość sprawdzona tylko w zakresie 0–3 km/h. Surowy ruch nie jest skalibrowany.",on:"WŁ.",off:"WYŁ.",modes:["ECO","NORMALNY","SPORT"]}
 };
 function updateLive(st){
  const w=liveWords[lang],l=st?.connected?st.live:null;
- txt("live-title",w.title);for(const k of ["mode","left","right","light","speed","motion"])txt("live-"+k+"-label",w[k]);txt("live-hint",w.hint);
+ txt("live-title",w.title);for(const k of ["mode","left","right","light","speed","battery","motion"])txt("live-"+k+"-label",w[k]);txt("live-hint",w.hint);
  const flag=v=>v===true?w.on:v===false?w.off:"—";
  txt("live-mode",Number.isInteger(l?.mode)?w.modes[l.mode]??"—":"—");
  txt("live-left",flag(l?.left));txt("live-right",flag(l?.right));txt("live-light",flag(l?.headlight));
  txt("live-speed",Number.isInteger(l?.speed_test)?String(l.speed_test)+" km/h":"—");
+ txt("live-battery",Number.isInteger(l?.battery_test)?String(l.battery_test)+"%":"—");
  txt("live-motion",Number.isInteger(l?.motion_raw)?String(l.motion_raw):"—");
 }
 function updateStatus(st){

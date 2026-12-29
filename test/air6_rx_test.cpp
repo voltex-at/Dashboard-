@@ -45,5 +45,22 @@ int main(){
   d=frame(0x72);assert(parse(d.data(),d.size(),s,4,UINT32_MAX-10));
   assert(snapshot(s,true,4,25).left);
   assert(!snapshot(s,true,4,2000).valid_mask);
+  BatterySample battery{};
+  auto b=frame(0,0xA1);b[9]=79;auto bcrc=zyd_candidate::checksum(b.data(),23);
+  b[23]=uint8_t(bcrc);b[24]=uint8_t(bcrc>>8);
+  assert(parse_battery(b.data(),b.size(),battery,5,100));
+  Telemetry t{};t.connected=true;apply_battery(battery,t,5,200);
+  assert(t.valid_mask==T_BATTERY&&t.battery_pct==79&&t.battery_provisional);
+  t=Telemetry{};t.connected=true;apply_battery(battery,t,5,1601);assert(!t.valid_mask);
+  apply_battery(battery,t,6,200);assert(!t.valid_mask);
+  t.connected=false;apply_battery(battery,t,5,200);assert(!t.valid_mask);
+  b[9]=101;bcrc=zyd_candidate::checksum(b.data(),23);b[23]=uint8_t(bcrc);b[24]=uint8_t(bcrc>>8);
+  assert(!parse_battery(b.data(),b.size(),battery,5,300));
+  b[9]=80;assert(!parse_battery(b.data(),b.size(),battery,5,300));
+  assert(battery.percent==79&&battery.stamp==100);
+  auto a0=frame(0x22);assert(!parse_battery(a0.data(),a0.size(),battery,5,300));
+  // A1 may remain fresh independently of the A0 stream.
+  t=snapshot(s,true,5,200);apply_battery(battery,t,5,200);assert(t.valid_mask==T_BATTERY);
+  puts("PASS: Air6 A1 battery CRC, range, independent age and connection generation");
   puts("PASS: Air6 A0 CRC, mode, lights, indicators, stale/disconnect/reconnect, unknown frame rejection");
 }

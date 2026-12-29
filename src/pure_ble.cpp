@@ -44,6 +44,7 @@ QueueHandle_t requests = nullptr;
 QueueHandle_t logs = nullptr;
 QueueHandle_t scan_snapshot = nullptr;
 QueueHandle_t air6_snapshot = nullptr;
+QueueHandle_t air6_battery_snapshot = nullptr;
 std::atomic<bool> ui_pending{false};
 std::atomic<UiRadioPhase> ui_phase{UiRadioPhase::Idle};
 std::atomic<uint32_t> dropped{0};
@@ -127,13 +128,18 @@ void onNotify(BLERemoteCharacteristic* characteristic, uint8_t* data,
     auto uuid = characteristic->getUUID().toString();
     auto svc=characteristic->getRemoteService()->getUUID().toString();
     logPayload(notification ? "NOTIFY" : "INDICATE", svc.c_str(), uuid.c_str(), data, len);
-    // Keep only the newest CRC-checked A0 state. No allocation, radio I/O,
+    // Keep independent newest CRC-checked A0 and A1 state. No allocation, radio I/O,
     // UI access or proprietary reply in this branch.
-    if(air6_snapshot&&link_up.load()&&generation==link_generation.load()&&
+    if(air6_snapshot&&air6_battery_snapshot&&link_up.load()&&generation==link_generation.load()&&
         svc=="0000fff0-0000-1000-8000-00805f9b34fb"&&
         uuid=="0000fff2-0000-1000-8000-00805f9b34fb"){
         air6_rx::Sample sample{};
-        if(air6_rx::parse(data,len,sample,generation,millis()))xQueueOverwrite(air6_snapshot,&sample);
+        const uint32_t stamp=millis();
+        if(air6_rx::parse(data,len,sample,generation,stamp))xQueueOverwrite(air6_snapshot,&sample);
+        else {
+            air6_rx::BatterySample battery{};
+            if(air6_rx::parse_battery(data,len,battery,generation,stamp))xQueueOverwrite(air6_battery_snapshot,&battery);
+        }
     }
     // The candidate parser is explicitly opt-in and limited to the reported
     // Pure-family characteristic. It never feeds the production UI.
@@ -509,13 +515,15 @@ void pure_ble_begin() {
     logs = xQueueCreate(48, sizeof(Log));
     scan_snapshot=xQueueCreate(1,sizeof(UiBleSnapshot));
     air6_snapshot=xQueueCreate(1,sizeof(air6_rx::Sample));
-    if (!requests || !logs || !scan_snapshot || !air6_snapshot ||
+    air6_battery_snapshot=xQueueCreate(1,sizeof(air6_rx::BatterySample));
+    if (!requests || !logs || !scan_snapshot || !air6_snapshot || !air6_battery_snapshot ||
         xTaskCreate(runWorker, "pureBLE", 8192, nullptr, 1, nullptr) != pdPASS) {
         if (requests) vQueueDelete(requests);
         if (logs) vQueueDelete(logs);
         if(scan_snapshot)vQueueDelete(scan_snapshot);
         if(air6_snapshot)vQueueDelete(air6_snapshot);
-        scan_snapshot=nullptr;air6_snapshot=nullptr;
+        if(air6_battery_snapshot)vQueueDelete(air6_battery_snapshot);
+        scan_snapshot=nullptr;air6_snapshot=nullptr;air6_battery_snapshot=nullptr;
         requests = nullptr;
         logs = nullptr;
         Serial.println("BLE ERROR diagnostics allocation failed (radio not started)");
@@ -618,8 +626,13 @@ Telemetry pure_ble_telemetry(){
     const uint32_t generation=link_generation.load();
     air6_rx::Sample sample{};
     if(air6_snapshot)xQueuePeek(air6_snapshot,&sample,0);
+    air6_rx::BatterySample battery{};
+    if(air6_battery_snapshot)xQueuePeek(air6_battery_snapshot,&battery,0);
     const bool connected=link_up.load()&&generation==link_generation.load();
-    return air6_rx::snapshot(sample,connected,generation,millis());
+    const uint32_t now=millis();
+    auto t=air6_rx::snapshot(sample,connected,generation,now);
+    air6_rx::apply_battery(battery,t,generation,now);
+    return t;
 }
 
 bool pure_ble_motion_raw(int16_t& value){

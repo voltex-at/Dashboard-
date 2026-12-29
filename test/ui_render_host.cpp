@@ -69,6 +69,12 @@ int main(int argc,char**argv){
     tick+=500;ui_update(live);frame(d);assert(screen[19*480+362]==rightOff);
     live.left=true;ui_update(live);frame(d);
     assert(screen[19*480+110]==leftOn&&screen[19*480+362]==rightOn);
+    uint8_t a1pkt[25]{};a1pkt[0]=0xAB;a1pkt[1]=0xA1;a1pkt[2]=25;a1pkt[9]=79;
+    crc=zyd_candidate::checksum(a1pkt,23);a1pkt[23]=uint8_t(crc);a1pkt[24]=uint8_t(crc>>8);
+    air6_rx::BatterySample soc{};assert(air6_rx::parse_battery(a1pkt,25,soc,1,100));
+    air6_rx::apply_battery(soc,live,1,100);ui_update(live);frame(d);
+    assert(has_label(lv_screen_active(),"79%")&&has_label(lv_screen_active(),"BATTERY TEST"));
+    save(out+"/air6-battery.ppm");
     live.left=live.right=false;ui_update(live);frame(d);
     assert(screen[19*480+110]==leftOff&&screen[19*480+362]==rightOff);
     ui_update(air6_rx::snapshot(sample,true,1,2000));frame(d);
