@@ -64,6 +64,7 @@ void run(void*){
     if(live.valid_mask&T_LEFT)l["left"]=live.left;else l["left"]=nullptr;
     if(live.valid_mask&T_RIGHT)l["right"]=live.right;else l["right"]=nullptr;
     if(live.valid_mask&T_HEADLIGHT)l["headlight"]=live.headlight;else l["headlight"]=nullptr;
+    if(live.valid_mask&T_CRUISE)l["cruise_enabled"]=live.cruise_enabled;else l["cruise_enabled"]=nullptr;
     if(live.valid_mask&T_SPEED)l["speed_test"]=live.speed_kmh;else l["speed_test"]=nullptr;
     if(live.valid_mask&T_BATTERY)l["battery_test"]=live.battery_pct;else l["battery_test"]=nullptr;
     int16_t raw=0;if(pure_ble_motion_raw(raw))l["motion_raw"]=raw;else l["motion_raw"]=nullptr;

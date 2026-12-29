@@ -55,6 +55,7 @@ int main(int argc,char**argv){
     uint16_t crc=zyd_candidate::checksum(a0,23);a0[23]=uint8_t(crc);a0[24]=uint8_t(crc>>8);
     air6_rx::Sample sample{};assert(air6_rx::parse(a0,sizeof(a0),sample,1,100));
     auto live=air6_rx::snapshot(sample,true,1,100);ui_update(live);frame(d);
+    assert(has_label(lv_screen_active(),"CC ON"));
     assert(has_label(lv_screen_active(),"SPORT")&&has_label(lv_screen_active(),"--%")&&has_label(lv_screen_active(),"km/h TEST"));
     save(out+"/air6-live.ppm");
     // Verify rendered RGB565 pixels inside arrow shafts, not just model values.
@@ -75,10 +76,12 @@ int main(int argc,char**argv){
     air6_rx::apply_battery(soc,live,1,100);ui_update(live);frame(d);
     assert(has_label(lv_screen_active(),"79%")&&has_label(lv_screen_active(),"BATTERY TEST"));
     save(out+"/air6-battery.ppm");
+    live.cruise_enabled=false;ui_update(live);frame(d);assert(has_label(lv_screen_active(),"CC OFF"));
+    save(out+"/air6-cruise-off.ppm");
     live.left=live.right=false;ui_update(live);frame(d);
     assert(screen[19*480+110]==leftOff&&screen[19*480+362]==rightOff);
     ui_update(air6_rx::snapshot(sample,true,1,2000));frame(d);
-    assert(has_label(lv_screen_active(),"NO DATA"));
+    assert(has_label(lv_screen_active(),"NO DATA")&&has_label(lv_screen_active(),"CC --"));
     save(out+"/air6-stale.ppm");
     Telemetry t;t.connected=true;t.valid_mask=T_ALL;t.speed_kmh=25;t.battery_pct=78;t.voltage_v=49.2;t.current_a=8.5f;t.power_w=t.voltage_v*t.current_a;t.range_km=32;t.trip_km=4.8;t.odo_km=182;t.avg_kmh=18.6;t.temp_c=38;t.mode=2;t.left=true;t.headlight=true;
     ui_set_demo(true);ui_update(t);frame(d);

@@ -20,7 +20,7 @@ const fs=require('fs');const assert=require('assert');const path=require('path')
  'USER MARK TEST FIXTURE ONLY - not captured from a real scooter',
  'BLE RX sample bytes=00 01 02 03 04 05 (simulated)'
  ];const records=lines.map((line,i)=>({seq:i+1,ms:1002+i*525,line}));
- let cmds=[],errs=[],dialogs=[], liveConnected=true, liveData={mode:2,left:true,right:false,headlight:true,speed_test:3,battery_test:79,motion_raw:79};
+ let cmds=[],errs=[],dialogs=[], liveConnected=true, liveData={mode:2,left:true,right:false,headlight:true,cruise_enabled:true,speed_test:3,battery_test:79,motion_raw:79};
  async function setup(w,h){
  const p=await b.newPage({viewport:{width:w,height:h},acceptDownloads:true});
  p.on('pageerror',e=>errs.push(e.message));p.on('dialog',d=>{dialogs.push(d.message());d.accept()});
@@ -41,7 +41,8 @@ const fs=require('fs');const assert=require('assert');const path=require('path')
  await p.locator('#token').fill('bad');await p.locator('#login').click();await p.waitForTimeout(100);
  assert(await p.locator('#auth').isVisible());assert(dialogs.some(x=>x.includes('Invalid token')));
  await login(p);
- assert.equal(await p.locator('#live-mode').textContent(),'SPORT');assert.equal(await p.locator('#live-left').textContent(),'ON');assert.equal(await p.locator('#live-right').textContent(),'OFF');assert.equal(await p.locator('#live-motion').textContent(),'79');assert.equal(await p.locator('#live-speed').textContent(),'3 km/h');assert.equal(await p.locator('#live-battery').textContent(),'79%');
+ assert.equal(await p.locator('#live-mode').textContent(),'SPORT');assert.equal(await p.locator('#live-left').textContent(),'ON');assert.equal(await p.locator('#live-right').textContent(),'OFF');assert.equal(await p.locator('#live-motion').textContent(),'79');assert.equal(await p.locator('#live-speed').textContent(),'3 km/h');assert.equal(await p.locator('#live-battery').textContent(),'79%');assert.equal(await p.locator('#live-cruise').textContent(),'ON');
+ liveData.cruise_enabled=false;await p.waitForFunction(()=>document.querySelector('#live-cruise').textContent==='OFF');
  await p.screenshot({path:path.join(out,'gateway-en.png'),fullPage:true});
  assert.equal(await p.locator('#devices tr').count(),2);assert.equal(await p.locator('#chars tr').count(),3);
  assert.equal(await p.locator('#devices img').count(),0);
@@ -56,7 +57,7 @@ const fs=require('fs');const assert=require('assert');const path=require('path')
  await login(p);await p.screenshot({path:path.join(out,'gateway-pl.png'),fullPage:true});
  let m=await setup(390,844);await m.locator('#lang').selectOption('pl');await login(m);await m.screenshot({path:path.join(out,'gateway-mobile-pl.png'),fullPage:true});
  for(const l of ['en','de','pl']){await m.locator('#lang').selectOption(l);assert.equal(await m.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);assert(await m.locator('#chars button').first().isVisible());}
- liveConnected=false;await m.waitForFunction(()=>document.querySelector('#live-left').textContent==='—');assert.equal(await m.locator('#live-motion').textContent(),'—');assert.equal(await m.locator('#live-battery').textContent(),'—');
+ liveConnected=false;await m.waitForFunction(()=>document.querySelector('#live-left').textContent==='—');assert.equal(await m.locator('#live-motion').textContent(),'—');assert.equal(await m.locator('#live-battery').textContent(),'—');assert.equal(await m.locator('#live-cruise').textContent(),'—');
  assert.deepEqual(errs,[]);await b.close();
  console.log('PASS real Chromium: three languages, saved language, desktop/mobile, invalid token, escaped device name, GATT listing, target/read/subscribe actions, redacted export and clear. Mock API, not hardware.');
 })().catch(e=>{console.error(e);process.exit(1);});

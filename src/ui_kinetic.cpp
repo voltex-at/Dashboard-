@@ -331,7 +331,7 @@ void icon_state(IconKind kind,int state) {
 }
 struct Ui {
     lv_obj_t* root=nullptr; lv_obj_t* background=nullptr;
-    lv_obj_t* clock=nullptr; lv_obj_t* mode=nullptr; lv_obj_t* speed=nullptr; lv_obj_t* speed_unit=nullptr;
+    lv_obj_t* clock=nullptr; lv_obj_t* cruise=nullptr; lv_obj_t* mode=nullptr; lv_obj_t* speed=nullptr; lv_obj_t* speed_unit=nullptr;
     lv_obj_t* battery=nullptr; lv_obj_t* battery_label=nullptr; lv_obj_t* power=nullptr;
     lv_obj_t* volts=nullptr; lv_obj_t* amps=nullptr; lv_obj_t* range=nullptr;
     lv_obj_t* trip=nullptr; lv_obj_t* odo=nullptr; lv_obj_t* avg=nullptr; lv_obj_t* temp=nullptr;
@@ -573,6 +573,7 @@ void ui_init() {
     lv_obj_add_event_cb(u.background,backdrop,LV_EVENT_DRAW_MAIN,nullptr);
     u.clock=label(u.root,14,10,75,F16,UNAVAILABLE,"--:--");
     u.mode=label(u.root,168,10,133,F16,demo_enabled?0xF6AF6D:UNAVAILABLE,demo_enabled?"DEMO":tr("OFFLINE","OFFLINE","OFFLINE"),LV_TEXT_ALIGN_CENTER);
+    u.cruise=label(u.root,122,12,44,F12,UNAVAILABLE,"CC --",LV_TEXT_ALIGN_CENTER);
     create_icon(Left,u.root,94,9,26,21); create_icon(Right,u.root,355,9,26,21);
     create_icon(Ble,u.root,402,7,17,24); create_icon(Lamp,u.root,440,8,30,22);
     action(u.root,306,2,39,32,LV_SYMBOL_SETTINGS,open_settings,nullptr, &lv_font_montserrat_22);
@@ -680,6 +681,8 @@ void ui_update(const Telemetry& t) {
     icon_state(Right,arrows.right);
     icon_state(Ble,t.connected&&!demo_enabled?1:0);
     icon_state(Lamp,available(t,T_HEADLIGHT)?(t.headlight?1:0):-1);
+    const bool cruise=available(t,T_CRUISE);
+    set_label(u.cruise,cruise?(t.cruise_enabled?tr("CC ON","CC AN","CC WŁ"):tr("CC OFF","CC AUS","CC WYŁ")):"CC --",cruise?(t.cruise_enabled?GREEN:0x7087A1):UNAVAILABLE);
     icon_state(Battery,battery?static_cast<int>(fmaxf(0,fminf(100,t.battery_pct))):-1);
     icon_state(Temp,temp?1:-1);
     clock_update();

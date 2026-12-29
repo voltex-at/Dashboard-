@@ -13,13 +13,15 @@ Packet frame(uint8_t flags,uint8_t type=0xA0){
 int main(){
   Sample s{};
   assert(!snapshot(s,true,1,100).valid_mask);
-  for(unsigned mode=0;mode<3;++mode)for(unsigned bits=0;bits<8;++bits){
-    uint8_t f=uint8_t(0x20|mode|((bits&1)?0x10:0)|((bits&2)?0x40:0)|((bits&4)?0x80:0));
+  for(unsigned mode=0;mode<3;++mode)for(unsigned bits=0;bits<16;++bits){
+    uint8_t f=uint8_t(((bits&8)?0x20:0)|mode|((bits&1)?0x10:0)|((bits&2)?0x40:0)|((bits&4)?0x80:0));
     auto d=frame(f);assert(parse(d.data(),d.size(),s,1,100));
     auto t=snapshot(s,true,1,200);
-    assert(t.valid_mask==(T_MODE|T_LEFT|T_RIGHT|T_HEADLIGHT|T_SPEED)&&t.mode==int(mode));
-    assert(t.headlight==bool(bits&1)&&t.left==bool(bits&2)&&t.right==bool(bits&4));
+    assert(t.valid_mask==(T_MODE|T_LEFT|T_RIGHT|T_HEADLIGHT|T_SPEED|T_CRUISE)&&t.mode==int(mode));
+    assert(t.headlight==bool(bits&1)&&t.left==bool(bits&2)&&t.right==bool(bits&4)&&t.cruise_enabled==bool(bits&8));
   }
+  // The physical OFF -> ON -> OFF test, synthetic CRC-valid frames.
+  for(uint8_t flags:{0x01,0x21,0x01}){auto d=frame(flags);assert(parse(d.data(),d.size(),s,1,100));auto t=snapshot(s,true,1,200);assert((t.valid_mask&T_CRUISE)&&t.cruise_enabled==bool(flags&0x20)&&t.mode==1);}
   auto moving=frame(0x22);moving[19]=48;moving[8]=2;uint16_t movedCrc=zyd_candidate::checksum(moving.data(),23);
   moving[23]=uint8_t(movedCrc);moving[24]=uint8_t(movedCrc>>8);
   assert(parse(moving.data(),moving.size(),s,1,100)&&s.motion_raw==48);

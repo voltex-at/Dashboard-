@@ -32,6 +32,7 @@ table{width:100%;border-collapse:collapse;font-size:12px;overflow-wrap:anywhere}
 <div><small id="live-left-label">Left indicator</small><b id="live-left">—</b></div>
 <div><small id="live-right-label">Right indicator</small><b id="live-right">—</b></div>
 <div><small id="live-light-label">Headlight</small><b id="live-light">—</b></div>
+<div><small id="live-cruise-label">Cruise enabled</small><b id="live-cruise">—</b></div>
 <div><small id="live-speed-label">Speed (test)</small><b id="live-speed">—</b></div>
 <div><small id="live-battery-label">Battery (test)</small><b id="live-battery">—</b></div>
 <div><small id="live-motion-label">Motion (raw)</small><b id="live-motion">—</b></div>
@@ -54,16 +55,16 @@ let lang="en",lastStatus=null,firmwareVersion="0.2.6";
 try{const saved=localStorage.getItem("dashboardy-language");if(Object.hasOwn(words,saved))lang=saved}catch(e){}
 const tr=k=>words[lang][k]??words.en[k]??k;
 const liveWords={
-en:{title:"Live scooter state",mode:"Mode",left:"Left indicator",right:"Right indicator",light:"Headlight",speed:"Speed (test)",battery:"Battery (test)",motion:"Motion (raw)",hint:"Speed checked against the original display at 0–3 km/h only. Raw motion is uncalibrated.",on:"ON",off:"OFF",modes:["ECO","NORMAL","SPORT"]},
-de:{title:"Live-Fahrzeugstatus",mode:"Fahrmodus",left:"Blinker links",right:"Blinker rechts",light:"Licht",speed:"Tempo (Test)",battery:"Akku (Test)",motion:"Bewegung (Rohwert)",hint:"Tempo nur bei 0–3 km/h geprüft. Bewegungs-Rohwert nicht kalibriert.",on:"AN",off:"AUS",modes:["ECO","NORMAL","SPORT"]},
-pl:{title:"Stan hulajnogi na żywo",mode:"Tryb jazdy",left:"Lewy migacz",right:"Prawy migacz",light:"Światła",speed:"Prędkość (test)",battery:"Bateria (test)",motion:"Ruch (surowy)",hint:"Prędkość sprawdzona tylko w zakresie 0–3 km/h. Surowy ruch nie jest skalibrowany.",on:"WŁ.",off:"WYŁ.",modes:["ECO","NORMALNY","SPORT"]}
+en:{title:"Live scooter state",mode:"Mode",left:"Left indicator",right:"Right indicator",light:"Headlight",cruise:"Cruise enabled",speed:"Speed (test)",battery:"Battery (test)",motion:"Motion (raw)",hint:"Speed checked against the original display at 0–3 km/h only. Raw motion is uncalibrated.",on:"ON",off:"OFF",modes:["ECO","NORMAL","SPORT"]},
+de:{title:"Live-Fahrzeugstatus",mode:"Fahrmodus",left:"Blinker links",right:"Blinker rechts",light:"Licht",cruise:"Tempomat freigegeben",speed:"Tempo (Test)",battery:"Akku (Test)",motion:"Bewegung (Rohwert)",hint:"Tempo nur bei 0–3 km/h geprüft. Bewegungs-Rohwert nicht kalibriert.",on:"AN",off:"AUS",modes:["ECO","NORMAL","SPORT"]},
+pl:{title:"Stan hulajnogi na żywo",mode:"Tryb jazdy",left:"Lewy migacz",right:"Prawy migacz",light:"Światła",cruise:"Tempomat (ustawienie)",speed:"Prędkość (test)",battery:"Bateria (test)",motion:"Ruch (surowy)",hint:"Prędkość sprawdzona tylko w zakresie 0–3 km/h. Surowy ruch nie jest skalibrowany.",on:"WŁ.",off:"WYŁ.",modes:["ECO","NORMALNY","SPORT"]}
 };
 function updateLive(st){
  const w=liveWords[lang],l=st?.connected?st.live:null;
- txt("live-title",w.title);for(const k of ["mode","left","right","light","speed","battery","motion"])txt("live-"+k+"-label",w[k]);txt("live-hint",w.hint);
+ txt("live-title",w.title);for(const k of ["mode","left","right","light","cruise","speed","battery","motion"])txt("live-"+k+"-label",w[k]);txt("live-hint",w.hint);
  const flag=v=>v===true?w.on:v===false?w.off:"—";
  txt("live-mode",Number.isInteger(l?.mode)?w.modes[l.mode]??"—":"—");
- txt("live-left",flag(l?.left));txt("live-right",flag(l?.right));txt("live-light",flag(l?.headlight));
+ txt("live-left",flag(l?.left));txt("live-right",flag(l?.right));txt("live-light",flag(l?.headlight));txt("live-cruise",flag(l?.cruise_enabled));
  txt("live-speed",Number.isInteger(l?.speed_test)?String(l.speed_test)+" km/h":"—");
  txt("live-battery",Number.isInteger(l?.battery_test)?String(l.battery_test)+"%":"—");
  txt("live-motion",Number.isInteger(l?.motion_raw)?String(l.motion_raw):"—");

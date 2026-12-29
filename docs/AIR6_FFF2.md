@@ -1,11 +1,12 @@
-# Air6 Ultra receive-only FFF2 — DEV 0.2.5
+# Air6 Ultra receive-only FFF2 — DEV 0.2.6
 Controlled tests on the owner's scooter, 2026-12-29. Full logs and device identifiers are intentionally not published. Offsets are zero-based. Only selected facts and synthetic unit fixtures appear here.
 
 - Service FFF0, characteristic FFF2. Alternating 25-byte AB A0 and AB A1 datagrams, approximately 5 of each per second. Byte 2 is 25. CRC-16/MODBUS over bytes 0–22, little-endian wire CRC at 23–24. All complete frames in the supplied test fragments checked passed CRC.
 - A0 byte 6 masks 0x40 (left), 0x80 (right), 0x10 (headlight): observed isolated switch transitions and reset. Low nibble 0=ECO, 1=NORMAL, 2=SPORT observed in mode cycle. Reject unknown mode values while retaining valid flags. Unmapped bits are not interpreted.
 - A0 byte 8 integer changes 0→1→2→3→0 when manually pushing the scooter. Owner reports 1–2 and then 3 km/h on the factory display. Preliminary correspondence at walking pace only; no validation at higher speed. Cockpit labels this reading TEST and web labels it speed (test). Do not rely on it instead of the original speedometer. The provisional reading can never authorize stationary-only settings. Any nonzero provisional speed or raw motion also blocks the network menu while moving; stationary-network confirmation remains mandatory.
 - A0 bytes 18–19 big-endian signed motion-related word: varies during push tests, including small negative values near stop. Expose RAW only; units and exact semantics not verified. Do not convert into a calibrated speed.
-- A1 byte 9 matched the owner’s Pure app at exactly 79% (confirmed after 0.2.5). In 0.2.6 expose it as battery TEST; validate at another charge state. Voltage, current, power, range, trip, odometer, temperature, brake, cruise and all other settings remain unmapped. Two repeated A1 values differed in an unidentified byte across test captures; do not infer units. No changes inside the same A0/A1 type in the provided brake fragment, so STOP/brake not verified.
+- A1 byte 9 matched the owner’s Pure app at exactly 79% (confirmed after 0.2.5). In 0.2.6 expose it as battery TEST; validate at another charge state. Voltage, current, power, range, trip, odometer, temperature, brake and all other settings remain unmapped.
+- A0 byte 6 mask 0x20 confirmed as cruise enabled setting via OFF (0x01), ON (0x21), OFF (0x01) with NORMAL mode held constant. Latest capture includes 11 ON and 35 OFF CRC-valid A0 frames. This does not indicate that cruise speed hold is engaged; no control writes. Two repeated A1 values differed in an unidentified byte across test captures; do not infer units. No changes inside the same A0/A1 type in the provided brake fragment, so STOP/brake not verified.
 - F1F2 prior Pure-family research uses other subtypes; do not reuse field offsets from that channel. No proprietary command, control, unlock or configuration write is generated.
 
 ## Bench verification

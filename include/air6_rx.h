@@ -50,7 +50,7 @@ inline bool fresh(const Sample& s,bool connected,uint32_t generation,uint32_t no
 inline Telemetry snapshot(const Sample& s,bool connected,uint32_t generation,uint32_t now){
   Telemetry t{};t.connected=connected;
   if(!fresh(s,connected,generation,now))return t;
-  t.valid_mask=T_LEFT|T_RIGHT|T_HEADLIGHT;
+  t.valid_mask=T_LEFT|T_RIGHT|T_HEADLIGHT|T_CRUISE;
   // Byte 8 matched the factory display at 0–3 km/h; higher speeds are
   // not independently checked. Use the integer display value, never convert
   // the signed raw movement word without calibration.
@@ -60,6 +60,9 @@ inline Telemetry snapshot(const Sample& s,bool connected,uint32_t generation,uin
   t.left=(s.flags&0x40)!=0;
   t.right=(s.flags&0x80)!=0;
   t.headlight=(s.flags&0x10)!=0;
+  // OFF/ON/OFF confirmed at rest via the owner’s official app.
+  // This is the enabled setting, not engagement of the speed hold.
+  t.cruise_enabled=(s.flags&0x20)!=0;
   const uint8_t mode=s.flags&0x0F;
   if(mode<=2){t.valid_mask|=T_MODE;t.mode=mode;}
   return t;

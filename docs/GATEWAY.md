@@ -39,3 +39,5 @@ The authenticated status endpoint and translated panel show CRC-checked A0 mode,
 In 0.2.6 the cockpit animates the enabled indicator flags (500 ms bright / 500 ms dim). The web panel reports the enabled state, not lamp phase. The local animation is not synchronized to the physical lamps.
 
 A1 byte 9 is shown as battery (test), matching the owner’s app at 79%; validate at another charge state. Age and connection generation are checked independently of A0.
+
+Cruise enabled setting (A0 bit 0x20) is now read-only; CC ON/OFF on the cockpit and localized web status. The enabled setting differs from actual speed-hold engagement.
