@@ -21,7 +21,8 @@ inline bool parse(const uint8_t* d,size_t n,Sample& out,uint32_t generation,uint
   const uint16_t wire=uint16_t(d[23])|(uint16_t(d[24])<<8);
   if(zyd_candidate::checksum(d,23)!=wire)return false;
   const uint16_t raw=uint16_t((uint16_t(d[18])<<8)|d[19]);
-  out={generation,now,d[6],true,int16_t(zyd_candidate::wireSigned16(raw)),d[8]};
+  out.generation=generation;out.stamp=now;out.flags=d[6];out.valid=true;
+  out.motion_raw=int16_t(zyd_candidate::wireSigned16(raw));out.display_speed=d[8];
   return true;
 }
 inline bool fresh(const Sample& s,bool connected,uint32_t generation,uint32_t now){
