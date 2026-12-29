@@ -69,6 +69,7 @@ jobs:
           g++ -std=c++17 -Wall -Wextra -Werror -Iinclude test/touch_frame_test.cpp -o /tmp/touch_frame_test && /tmp/touch_frame_test
       - run: g++ -std=c++17 -Wall -Wextra -Werror -Iinclude test/ui_connectivity_test.cpp -o /tmp/ui_connectivity_test && /tmp/ui_connectivity_test
       - run: pio run -e waveshare_s3_lcd35_v2
+      - run: python scripts/verify_memory_layout.py
       - run: bash scripts/render_ui_host.sh dist/ui
       - name: Sign release manifest
         env:

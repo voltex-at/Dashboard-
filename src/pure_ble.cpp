@@ -1,6 +1,8 @@
 #include "pure_ble.h"
 #include "capture.h"
 #include "zyd_candidate_rx.h"
+#include "memory_diag.h"
+#include <esp_bt_main.h>
 
 #include <BLEDevice.h>
 #include <BLEUtils.h>
@@ -62,6 +64,8 @@ void logf(const char* fmt, ...) {
 }
 
 // Avoid logging an unbounded payload. If truncated, preserve its real length.
+void logHeap(const char* stage){char line[180];heap_format(line,sizeof(line),stage);logf("%s",line);}
+
 void logPayload(const char* kind, const char* service, const char* uuid, const uint8_t* data,
                 size_t len) {
     constexpr size_t kChunk = 80, kMax = 512;
@@ -139,8 +143,11 @@ bool connected() {
 
 bool initRadio() {
     if (!radio_initialized) {
+        logHeap("BLE_before_init");
         BLEDevice::init("Dashboardy");
-        radio_initialized = true;
+        radio_initialized = esp_bluedroid_get_status()==ESP_BLUEDROID_STATUS_ENABLED;
+        logHeap("BLE_after_init");
+        if(!radio_initialized){logf("BLE ERROR radio initialization failed; reboot before retrying");ui_phase.store(UiRadioPhase::Error);return false;}
         logf("BLE radio initialized; no protocol writes enabled");
     }
     return true;
@@ -152,7 +159,8 @@ void scan() {
         logf("BLE ERROR disconnect target before scanning");
         ui_phase.store(UiRadioPhase::Error);return;
     }
-    initRadio();
+    if(!initRadio())return;
+    logHeap("BLE_before_scan");
     BLEScan* scanner = BLEDevice::getScan();
     if (!scanner) {
         logf("BLE ERROR cannot obtain scanner");
@@ -193,6 +201,7 @@ void scan() {
     if(scan_snapshot)xQueueOverwrite(scan_snapshot,&snapshot);
     ui_phase.store(UiRadioPhase::Ready);
     scanner->clearResults();
+    logHeap("BLE_after_scan");
     logf("BLE SCAN finished: total=%d reported=%d; select your own device explicitly",
          count, report);
 }
@@ -207,7 +216,8 @@ void connect() {
         logf("BLE ERROR already connected");
         ui_phase.store(UiRadioPhase::Ready);return;
     }
-    initRadio();
+    if(!initRadio())return;
+    logHeap("BLE_before_connect");
     if (!client) {
         client = BLEDevice::createClient();
         if (!client) {
@@ -226,6 +236,7 @@ void connect() {
         ui_phase.store(UiRadioPhase::Error);return;
     }
     ui_phase.store(UiRadioPhase::Ready);
+    logHeap("BLE_after_connect");
     logf("BLE CONNECTED; use ble gatt to enumerate");
 }
 
@@ -233,7 +244,9 @@ std::map<std::string, BLERemoteService*>* discoverOnce() {
     // Re-running 2.x getServices() destroys discovered characteristics and
     // registered callbacks. Discover once per explicit connection instead.
     if (!discovered_services && connected()) {
+        logHeap("BLE_before_discovery");
         discovered_services = client->getServices();
+        logHeap("BLE_after_discovery");
     }
     return discovered_services;
 }
@@ -265,6 +278,7 @@ void gatt() {
                  chr->canWriteNoResponse());
         }
     }
+    logHeap("BLE_after_gatt");
     logf("BLE GATT enumeration complete (check dropped count)");
 }
 
@@ -329,6 +343,7 @@ void readAll() {
             vTaskDelay(pdMS_TO_TICKS(75));
         }
     }
+    logHeap("BLE_after_readall");
     logf("BLE READALL finished attempted=%u (empty responses may be denied)",count);
 }
 
@@ -341,9 +356,14 @@ void subscribe(const Request& req) {
     }
     // Standard CCCD (0x2902) subscription can write the descriptor;
     // no proprietary application command or characteristic value is written.
-    chr->registerForNotify(onNotify, chr->canNotify());
-    logf("BLE SUBSCRIBE requested service=%s uuid=%s; await notifications",
-         req.first, req.second);
+    auto* cccd=chr->getDescriptor(BLEUUID(uint16_t(0x2902)));
+    if(cccd)logf("BLE CCCD service=%s uuid=%s handle=%u mode=%s",req.first,req.second,unsigned(cccd->getHandle()),chr->canNotify()?"NOTIFY":"INDICATE");
+    else logf("BLE CCCD absent service=%s uuid=%s; local callback only, remote enable unconfirmed",req.first,req.second);
+    logHeap("BLE_before_subscribe");
+    chr->registerForNotify(onNotify, chr->canNotify(),cccd!=nullptr);
+    logHeap("BLE_after_subscribe");
+    logf("BLE SUBSCRIBE requested service=%s uuid=%s cccd=%s; await notifications (no remote ACK exposed by Arduino API)",
+         req.first, req.second,cccd?"present":"absent");
 }
 
 void runWorker(void*) {
@@ -383,6 +403,7 @@ void runWorker(void*) {
             logf("BLE TARGET cleared");
             break;
         case Operation::Status:
+            logHeap("BLE_status");
             logf("BLE STATUS target=%s connected=%d initialized=%d candidate_decode=%d",
                  target[0] ? target : "(none)", connected(), radio_initialized, candidate_enabled.load());
             break;

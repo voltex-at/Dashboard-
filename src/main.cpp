@@ -10,6 +10,7 @@
 #include "capture.h"
 #include "gateway.h"
 #include "nfc.h"
+#include "memory_diag.h"
 #include <esp_system.h>
 
 #if __has_include("ota_trust.h")
@@ -22,7 +23,7 @@ static constexpr char RELEASE_PUBLIC_KEY_PEM[]="";
 #include "release_version.h"
 #endif
 #ifndef DASHBOARD_VERSION
-#define DASHBOARD_VERSION "0.2.3"
+#define DASHBOARD_VERSION "0.2.4"
 #endif
 constexpr const char* BOARD_ID="waveshare_s3_lcd35_v2";
 TelemetryStore live;
@@ -91,14 +92,14 @@ void wifiUiTick(){
   memset(wifiUi.ap_password,0,sizeof(wifiUi.ap_password));memset(wifiUi.token,0,sizeof(wifiUi.token));
   if(wifiUi.ap){strlcpy(wifiUi.ssid,apName,sizeof(wifiUi.ssid));strlcpy(wifiUi.ap_password,apPass,sizeof(wifiUi.ap_password));strlcpy(wifiUi.ip,WiFi.softAPIP().toString().c_str(),sizeof(wifiUi.ip));}
   else if(wifiUi.connected){strlcpy(wifiUi.ssid,WiFi.SSID().c_str(),sizeof(wifiUi.ssid));strlcpy(wifiUi.ip,WiFi.localIP().toString().c_str(),sizeof(wifiUi.ip));}
-  wifiUi.gateway=gateway_active();if(wifiUi.gateway)gateway_local_token(wifiUi.token,sizeof(wifiUi.token));
+  wifiUi.gateway=gateway_listening();if(wifiUi.gateway)gateway_local_token(wifiUi.token,sizeof(wifiUi.token));
 }
 
 
 void help(){
   Serial.println("Dashboardy " DASHBOARD_VERSION " | Kinetic | Waveshare 3.5 rev2");
   Serial.println("help | theme pro | theme sport | theme apex | lang en | lang de | lang pl | demo on | demo off | wifi set <SSID>|<password> | wifi forget | wifi status");
-  Serial.println("touch status | touch trace on | touch trace off | touch map 0..7 | touch reinit");
+  Serial.println("heap status | touch status | touch trace on | touch trace off | touch map 0..7 | touch reinit");
   Serial.println("ota check | ota status | ota install PARKED_POWERED | ota reboot PARKED_POWERED");
   Serial.println("BLE: ble scan | ble target | ble connect | ble gatt | ble readall | ble read | ble subscribe");
   Serial.println("wifi ap | gateway start | gateway stop | gateway status");
@@ -138,6 +139,7 @@ void process(String line){
   line.trim();
   if(pure_ble_command(line)||nfc_command(line))return;
   if(line=="help"){help();return;}
+  if(line=="heap status"){char line[180];heap_format(line,sizeof(line),"manual");Serial.println(line);capture_record(line);return;}
   if(line=="touch status"){board_touch_status();return;}
   if(line=="touch trace on"||line=="touch trace off"){board_touch_trace(line=="touch trace on");return;}
   if(line=="touch reinit"){Serial.println(board_touch_reinit()?"TOUCH reinit OK":"TOUCH reinit FAIL");return;}
@@ -208,6 +210,7 @@ void setup(){
   WiFi.persistent(false);
   ota_init(DASHBOARD_VERSION,BOARD_ID,ROOT_CA_BUNDLE_PEM,RELEASE_PUBLIC_KEY_PEM);
   // Do not mark the image healthy before a physical display/touch/worker acceptance test.
+  char mem[180];heap_format(mem,sizeof(mem),"setup_done");Serial.println(mem);capture_record(mem);
   help();
 }
 void loop(){
@@ -225,8 +228,8 @@ void loop(){
   nfc_tick();
   const uint32_t now=millis();
   live.set_connected(pure_ble_connected());
+  if(now-lastRefresh>=100){lastRefresh=now;wifiUiTick();if(displayOk){ui_update(demo?demoData(now):live.snapshot(now));ui_set_networks(pure_ble_ui_snapshot(),wifiUi);}}
   if(displayOk){
-    if(now-lastRefresh>=100){lastRefresh=now;wifiUiTick();ui_update(demo?demoData(now):live.snapshot(now));ui_set_networks(pure_ble_ui_snapshot(),wifiUi);}
     lv_timer_handler();
     UiPreferences requested;
     if(ui_take_preferences_change(requested))saveUiPreferences(requested);

@@ -4,6 +4,7 @@
 #include "pure_ble.h"
 #include "nfc.h"
 #include "ota.h"
+#include "memory_diag.h"
 #include <WiFi.h>
 #include <WebServer.h>
 #include <ArduinoJson.h>
@@ -11,7 +12,11 @@
 #include <atomic>
 
 namespace {
-std::atomic<bool> enabled{false};
+std::atomic<bool> enabled{false}, listener_ready{false}, listener_failed{false};
+class CheckedWebServer: public WebServer {
+ public: explicit CheckedWebServer(uint16_t port):WebServer(port){}
+ bool listening(){return static_cast<bool>(_server);}
+};
 TaskHandle_t worker=nullptr;
 char token[33]{},sessionId[17]{};
 const char* fwVersion="";
@@ -43,7 +48,7 @@ uint32_t parseAfter(const String& s){
   return uint32_t(n);
 }
 void run(void*){
-  WebServer server(80);
+  CheckedWebServer server(80);
   const char* names[]={"X-Dashboard-Token"};
   server.collectHeaders(names,1);
   server.on("/",HTTP_GET,[&](){
@@ -53,6 +58,7 @@ void run(void*){
   server.on("/api/status",HTTP_GET,[&](){
     headers(server);if(!authorized(server))return;
     JsonDocument doc;doc["version"]=fwVersion;doc["session"]=sessionId;doc["connected"]=pure_ble_connected();doc["latest"]=capture_latest();doc["ip"]=address();doc["nfc"]=nfc_status();
+    const auto heap=heap_snapshot();auto h=doc["heap"].to<JsonObject>();h["internal_free"]=heap.internal_free;h["internal_largest"]=heap.internal_largest;h["internal_minimum"]=heap.internal_minimum;h["psram_free"]=heap.psram_free;
     const auto ota=ota_status();auto otaObj=doc["ota"].to<JsonObject>();
     otaObj["state"]=static_cast<uint8_t>(ota.state);otaObj["progress"]=ota.progress;
     otaObj["available"]=ota.availableVersion;otaObj["message"]=ota.message;
@@ -90,9 +96,19 @@ void run(void*){
   bool listening=false;
   for(;;){
     if(enabled.load()){
-      if(!listening){server.begin();listening=true;}
-      server.handleClient();
-    }else if(listening){server.stop();listening=false;}
+      if(!listening){
+        server.begin();listening=server.listening();listener_ready.store(listening);
+        if(!listening){
+          server.stop();listener_failed.store(true);enabled.store(false);
+          Serial.println("GATEWAY ERROR HTTP port 80 could not listen; check heap/network");
+          char line[180];heap_format(line,sizeof(line),"HTTP_listen_failed");Serial.println(line);capture_record(line);
+        }else{
+          char line[180];heap_format(line,sizeof(line),"HTTP_listening");Serial.println(line);capture_record(line);
+          Serial.printf("GATEWAY listening http://%s\n",address().c_str());
+        }
+      }
+      if(listening&&enabled.load()){listener_ready.store(true);server.handleClient();}
+    }else if(listening){server.stop();listening=false;listener_ready.store(false);}
     vTaskDelay(pdMS_TO_TICKS(8));
   }
 }
@@ -104,17 +120,19 @@ bool gateway_start(const char* version){
     fwVersion=version;randomHex(token,16);randomHex(sessionId,8);
     if(xTaskCreate(run,"diag-http",9216,nullptr,1,&worker)!=pdPASS){worker=nullptr;return false;}
   }
-  enabled.store(true);return true;
+  listener_failed.store(false);enabled.store(true);return true;
 }
-void gateway_stop(){enabled.store(false);}
+void gateway_stop(){enabled.store(false);listener_ready.store(false);}
+bool gateway_listening(){return enabled.load()&&listener_ready.load();}
 bool gateway_active(){return enabled.load();}
 void gateway_print_access(){
-  if(!enabled.load()){Serial.println("Gateway disabled");return;}
+  if(!enabled.load()){Serial.println(listener_failed.load()?"Gateway failed to listen on port 80":"Gateway disabled");return;}
+  if(!gateway_listening()){Serial.println("Gateway starting; retry gateway status shortly");return;}
   Serial.printf("Gateway http://%s  session token: %s\n",address().c_str(),token);
   Serial.println("Local private network only; do not forward port 80. Token is RAM-only.");
 }
 bool gateway_local_token(char* out,size_t size){
   if(!out||size<33)return false;
-  out[0]=0;if(!enabled.load())return false;
+  out[0]=0;if(!gateway_listening())return false;
   strlcpy(out,token,size);return true;
 }

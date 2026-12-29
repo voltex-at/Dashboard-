@@ -7,6 +7,10 @@
 #include <cstdlib>
 #include <string>
 #include <vector>
+#include "dashboard_lvgl_pool.h"
+alignas(16) static unsigned char test_pool[LV_MEM_SIZE];
+static unsigned pool_calls=0;
+extern "C" void* dashboard_lvgl_pool_alloc(size_t bytes){assert(bytes==sizeof(test_pool));++pool_calls;return test_pool;}
 LV_FONT_DECLARE(dash_text_12);
 LV_FONT_DECLARE(dash_text_16);
 LV_FONT_DECLARE(dash_speed_84);
@@ -35,7 +39,7 @@ static void collect_textareas(lv_obj_t* root,std::vector<lv_obj_t*>& result){
 }
 int main(int argc,char**argv){
     const std::string out=argc==2?argv[1]:"/tmp";
-    lv_init();lv_tick_set_cb(get_tick);
+    lv_init();assert(pool_calls==1);lv_tick_set_cb(get_tick);
     auto*d=lv_display_create(480,320);lv_display_set_color_format(d,LV_COLOR_FORMAT_RGB565);
     lv_display_set_flush_cb(d,flush);lv_display_set_buffers(d,buffer,nullptr,sizeof(buffer),LV_DISPLAY_RENDER_MODE_PARTIAL);
     auto* input=lv_indev_create();lv_indev_set_type(input,LV_INDEV_TYPE_POINTER);lv_indev_set_read_cb(input,touch);lv_indev_set_display(input,d);

@@ -5,6 +5,8 @@
 #include <Arduino_GFX_Library.h>
 #include <lvgl.h>
 #include <esp_heap_caps.h>
+#include "dashboard_lvgl_pool.h"
+#include "memory_diag.h"
 
 namespace {
 constexpr int W=480,H=320,LINES=24;
@@ -13,6 +15,7 @@ constexpr uint8_t IO=0x20, TOUCH=0x38;
 Arduino_DataBus* bus = new Arduino_ESP32SPI(3, GFX_NOT_DEFINED, 5, 1, 2);
 Arduino_GFX* gfx = new Arduino_ST7796(bus,GFX_NOT_DEFINED,1,true,320,480);
 uint16_t* buf=nullptr;
+void* lvglPool=nullptr;
 uint8_t mapping=0;
 bool trace=false,touch_ready=false,bus_ready=false,pressed=false,holdUntilRelease=false;
 uint8_t vendor=0,chip=0,fw=0;
@@ -107,6 +110,9 @@ void touch_read(lv_indev_t*,lv_indev_data_t* data){
   pressed=true;
 }
 }
+extern "C" void* dashboard_lvgl_pool_alloc(size_t bytes){
+  return bytes==LV_MEM_SIZE?lvglPool:nullptr;
+}
 bool board_touch_set_map(uint8_t mode){
   if(mode>7)return false;
   mapping=mode;pressed=false;holdUntilRelease=true;
@@ -135,9 +141,15 @@ bool board_display_begin(){
   if(!gfx->begin(40000000)){Serial.println("LCD begin failed");return false;}
   gfx->fillScreen(0);
   touch_ready=init_touch(); // Don't fail the whole dashboard when touch is unplugged.
-  lv_init();lv_tick_set_cb(tick_cb);
+  // Keep the SPI partial draw buffer readable from internal RAM. Move the
+  // 100 KiB object/TLSF arena out of DRAM so Wi-Fi and Bluedroid have room.
   buf=(uint16_t*)heap_caps_malloc(W*LINES*sizeof(uint16_t),MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);
-  if(!buf){Serial.println("LVGL buffer allocation failed");return false;}
+  if(!buf){Serial.println("LVGL internal draw buffer allocation failed");return false;}
+  lvglPool=heap_caps_malloc(LV_MEM_SIZE,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
+  if(!lvglPool){heap_caps_free(buf);buf=nullptr;Serial.println("LVGL PSRAM pool allocation failed; display disabled, serial still usable");return false;}
+  Serial.printf("LVGL pool=%u bytes PSRAM, draw buffer=%u bytes internal\n",unsigned(LV_MEM_SIZE),unsigned(W*LINES*sizeof(uint16_t)));
+  lv_init();lv_tick_set_cb(tick_cb);
+  char line[180];heap_format(line,sizeof(line),"display_ready");Serial.println(line);
   auto d=lv_display_create(W,H);
   lv_display_set_color_format(d,LV_COLOR_FORMAT_RGB565);
   lv_display_set_flush_cb(d,flush);

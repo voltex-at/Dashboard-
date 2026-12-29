@@ -28,7 +28,7 @@ const fs=require('fs');const assert=require('assert');const path=require('path')
  const req=route.request(),u=new URL(req.url());
  if(u.pathname==='/')return route.fulfill({contentType:'text/html',body:source});
  if(req.headers()['x-dashboard-token']!==token)return route.fulfill({status:401,body:'Invalid token'});
- if(u.pathname==='/api/status')return route.fulfill({json:{version:'0.2.3',session:'simulated',connected:true,latest:records.length,ip:'192.168.4.1',nfc:'disabled',ota:{state:0,progress:0,available:'',message:'Trusted CA/public key not provisioned (test fixture)'}}})
+ if(u.pathname==='/api/status')return route.fulfill({json:{version:'0.2.4',session:'simulated',connected:true,latest:records.length,ip:'192.168.4.1',nfc:'disabled',ota:{state:0,progress:0,available:'',message:'Trusted CA/public key not provisioned (test fixture)'}}})
  if(u.pathname==='/api/logs')return route.fulfill({json:{available:true,latest:records.length,first:1,gap:false,records:records.filter(r=>r.seq>Number(u.searchParams.get('after')))}});
  if(u.pathname==='/api/command'){cmds.push(req.postData());return route.fulfill({status:202,json:{queued:true}})}
  if(u.pathname==='/api/clear')return route.fulfill({json:{latest:records.length}});
@@ -49,7 +49,7 @@ const fs=require('fs');const assert=require('assert');const path=require('path')
  await p.locator('#lang').selectOption('de');assert.equal(await p.locator('html').getAttribute('lang'),'de');assert.equal(await p.locator('[data-i18n="gatt"]').textContent(),'GATT-Explorer');assert(await p.getByRole('button',{name:'Lesen',exact:true}).first().isVisible());
  await p.screenshot({path:path.join(out,'gateway-de.png'),fullPage:true});
  await p.locator('#lang').selectOption('pl');assert.equal(await p.locator('[data-i18n="gatt"]').textContent(),'Eksplorator GATT');assert.equal(await p.locator('#ota').textContent(),'OTA: Wyłączone');assert(await p.getByRole('button',{name:'Odczytaj',exact:true}).first().isVisible());
- let dl=p.waitForEvent('download');await p.locator('#export').click();let file=await dl;let data=JSON.parse(fs.readFileSync(await file.path(),'utf8'));assert(!data.records.some(x=>x.line.startsWith('BLE DEVICE')));assert(!JSON.stringify(data).includes('02:00:00:00:00:01'));assert.equal(data.records.length,7);assert.equal(data.firmware,'0.2.3');
+ let dl=p.waitForEvent('download');await p.locator('#export').click();let file=await dl;let data=JSON.parse(fs.readFileSync(await file.path(),'utf8'));assert(!data.records.some(x=>x.line.startsWith('BLE DEVICE')));assert(!JSON.stringify(data).includes('02:00:00:00:00:01'));assert.equal(data.records.length,7);assert.equal(data.firmware,'0.2.4');
  await p.locator('#clear').click();await p.waitForTimeout(100);assert.equal(await p.locator('#devices tr').count(),0);
  await p.reload();assert.equal(await p.locator('#lang').inputValue(),'pl');assert(await p.locator('#auth').isVisible());assert.equal(await p.locator('#token').inputValue(),'');
  await login(p);await p.screenshot({path:path.join(out,'gateway-pl.png'),fullPage:true});

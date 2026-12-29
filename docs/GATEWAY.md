@@ -1,4 +1,4 @@
-# Dashboardy 0.2.3 DEV: BLE–Wi-Fi research gateway
+# Dashboardy 0.2.4 DEV: BLE–Wi-Fi research gateway
 
 ## First use (bench only)
 Use the touchscreen Settings → BLE / Wi-Fi / Web panel as described in [CONNECTIVITY.md](CONNECTIVITY.md), or the equivalent USB commands below.
@@ -8,7 +8,7 @@ Use the touchscreen Settings → BLE / Wi-Fi / Web panel as described in [CONNEC
 4. Switch on your scooter, park it securely, close the Pure app (BLE may support only one client), scan, select your own scooter and click Connect. Discover services, then Read all readable. Manually subscribe to interesting notification characteristics. Candidate decoder is explicitly opt-in and diagnostic only; compare with the original dashboard.
 5. Put annotations into the log while observing the original app/dashboard (e.g. observed SOC, light state, mode, distance). Wait for traffic; if none arrives, a proprietary app session/request may be needed. Do not send guessed packets or replay writes. If the device requires pairing/authentication, use normal manufacturer authorization; no bypass.
 6. Press **Export capture JSON** and review it locally, then attach it to the conversation. Nearby scan records are excluded by default and formatted MAC addresses redacted; raw characteristic bytes can still contain identifiers, serials or authentication-related data. Do not include private data you do not want to share. Do not upload captures to the public repository. ChatGPT does not automatically access an IP in your private network.
-7. `gateway stop` disables the HTTP service. `wifi forget` stops it and disconnects Wi-Fi/AP. Credentials and token change after reboot.
+7. If the panel does not load, run `gateway status` and `heap status` (see [MEMORY.md](MEMORY.md)). `gateway stop` disables the HTTP service. `wifi forget` stops it and disconnects Wi-Fi/AP. Credentials and token change after reboot.
 
 The panel has an independent English / German / Polish language selector (saved locally in the browser, never the session token). Mobile BLE/GATT tables use stacked rows. The OTA state is informational only; updates cannot be triggered over HTTP.
 

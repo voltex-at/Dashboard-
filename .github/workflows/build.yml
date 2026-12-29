@@ -24,6 +24,7 @@ jobs:
       - run: g++ -std=c++17 -Wall -Wextra -Werror -Iinclude test/ui_connectivity_test.cpp -o /tmp/ui_connectivity_test && /tmp/ui_connectivity_test
       - run: python -m py_compile scripts/release_manifest.py scripts/merge_usb_image.py
       - run: pio run -e waveshare_s3_lcd35_v2
+      - run: python scripts/verify_memory_layout.py
       - run: python scripts/merge_usb_image.py --output dist/firmware-merged.bin
       - run: bash scripts/render_ui_host.sh dist/ui
       - name: Browser smoke tests
@@ -33,7 +34,7 @@ jobs:
           node test/gateway_browser.cjs dist/web
       - uses: actions/upload-artifact@v4
         with:
-          name: Dashboardy-0.2.3-DEV-waveshare-s3-35-v2
+          name: Dashboardy-0.2.4-DEV-waveshare-s3-35-v2
           path: |
             .pio/build/waveshare_s3_lcd35_v2/firmware.bin
             .pio/build/waveshare_s3_lcd35_v2/bootloader.bin
