@@ -15,6 +15,7 @@ struct Telemetry {
   int mode=-1;
   bool connected=false,left=false,right=false,headlight=false;
   uint32_t valid_mask=0;
+  bool speed_provisional=false, motion_detected=false;
 };
 
 // Only a verified protocol decoder may populate production readings.

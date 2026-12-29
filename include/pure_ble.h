@@ -1,5 +1,6 @@
 #pragma once
 #include <Arduino.h>
+#include "telemetry.h"
 
 // Read-only GATT diagnostics. The user must select a target explicitly.
 // Initialization creates a worker; no BLE radio activity starts until a command.
@@ -9,6 +10,10 @@ bool pure_ble_command(const String& command);
 
 // Reports BLE link status only, not verified telemetry availability.
 bool pure_ble_connected();
+// Validated receive-only A0 state; unavailable fields remain invalid.
+Telemetry pure_ble_telemetry();
+// Uncalibrated motion-related field, for diagnostics only.
+bool pure_ble_motion_raw(int16_t& value);
 
 enum class BleSubmit { Invalid, Busy, Accepted };
 BleSubmit pure_ble_submit(const String& command);

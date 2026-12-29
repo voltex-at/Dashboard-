@@ -23,10 +23,9 @@ static constexpr char RELEASE_PUBLIC_KEY_PEM[]="";
 #include "release_version.h"
 #endif
 #ifndef DASHBOARD_VERSION
-#define DASHBOARD_VERSION "0.2.4"
+#define DASHBOARD_VERSION "0.2.5"
 #endif
 constexpr const char* BOARD_ID="waveshare_s3_lcd35_v2";
-TelemetryStore live;
 Preferences prefs;
 bool displayOk=false, demo=false, prefsOk=false;
 UiPreferences selected{KineticTheme::Pro,UiLanguage::English};
@@ -227,8 +226,7 @@ void loop(){
   pure_ble_tick();
   nfc_tick();
   const uint32_t now=millis();
-  live.set_connected(pure_ble_connected());
-  if(now-lastRefresh>=100){lastRefresh=now;wifiUiTick();if(displayOk){ui_update(demo?demoData(now):live.snapshot(now));ui_set_networks(pure_ble_ui_snapshot(),wifiUi);}}
+  if(now-lastRefresh>=100){lastRefresh=now;wifiUiTick();if(displayOk){ui_update(demo?demoData(now):pure_ble_telemetry());ui_set_networks(pure_ble_ui_snapshot(),wifiUi);}}
   if(displayOk){
     lv_timer_handler();
     UiPreferences requested;

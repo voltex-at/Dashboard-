@@ -1,6 +1,7 @@
 #include "pure_ble.h"
 #include "capture.h"
 #include "zyd_candidate_rx.h"
+#include "air6_rx.h"
 #include "memory_diag.h"
 #include <esp_bt_main.h>
 
@@ -16,6 +17,7 @@
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
+#include <strings.h>
 #include <vector>
 #include <freertos/FreeRTOS.h>
 #include <freertos/queue.h>
@@ -41,10 +43,12 @@ struct Log {
 QueueHandle_t requests = nullptr;
 QueueHandle_t logs = nullptr;
 QueueHandle_t scan_snapshot = nullptr;
+QueueHandle_t air6_snapshot = nullptr;
 std::atomic<bool> ui_pending{false};
 std::atomic<UiRadioPhase> ui_phase{UiRadioPhase::Idle};
 std::atomic<uint32_t> dropped{0};
 std::atomic<bool> link_up{false};
+std::atomic<uint32_t> link_generation{0};
 std::atomic<bool> candidate_enabled{false};
 std::atomic<uint32_t> candidate_generation{0};
 BLEClient* client = nullptr; // worker-owned; reused throughout the session.
@@ -88,10 +92,12 @@ class ClientCallbacks final : public BLEClientCallbacks {
     void onConnect(BLEClient*) override {
         candidate_enabled.store(false);
         ++candidate_generation;
+        ++link_generation;
         link_up.store(true);
     }
     void onDisconnect(BLEClient*) override {
         link_up.store(false);
+        ++link_generation;
         candidate_enabled.store(false);
         ++candidate_generation;
         logf("BLE DISCONNECTED; notification stream ended");
@@ -117,13 +123,23 @@ void printCandidate(const zyd_candidate::Frame& f, void*) {
 void onNotify(BLERemoteCharacteristic* characteristic, uint8_t* data,
               size_t len, bool notification) {
     // Capture only. Never send a response, do a GATT read, or update UI here.
+    const uint32_t generation=link_generation.load();
     auto uuid = characteristic->getUUID().toString();
-    logPayload(notification ? "NOTIFY" : "INDICATE", characteristic->getRemoteService()->getUUID().toString().c_str(), uuid.c_str(), data, len);
+    auto svc=characteristic->getRemoteService()->getUUID().toString();
+    logPayload(notification ? "NOTIFY" : "INDICATE", svc.c_str(), uuid.c_str(), data, len);
+    // Keep only the newest CRC-checked A0 state. No allocation, radio I/O,
+    // UI access or proprietary reply in this branch.
+    if(air6_snapshot&&link_up.load()&&generation==link_generation.load()&&
+        svc=="0000fff0-0000-1000-8000-00805f9b34fb"&&
+        uuid=="0000fff2-0000-1000-8000-00805f9b34fb"){
+        air6_rx::Sample sample{};
+        if(air6_rx::parse(data,len,sample,generation,millis()))xQueueOverwrite(air6_snapshot,&sample);
+    }
     // The candidate parser is explicitly opt-in and limited to the reported
     // Pure-family characteristic. It never feeds the production UI.
     if (!candidate_enabled.load() || !link_up.load() ||
         uuid != "0000f1f2-0000-1000-8000-00805f9b34fb") return;
-    if (characteristic->getRemoteService()->getUUID().toString() !=
+    if (svc !=
         "0000f1f0-0000-1000-8000-00805f9b34fb") return;
     // The callback thread exclusively owns this parser; atomic generation
     // invalidates partial frames on connection/opt-in changes.
@@ -206,6 +222,18 @@ void scan() {
          count, report);
 }
 
+void subscribe(const Request& req);
+bool targetWasScannedZyd(){
+    UiBleSnapshot snapshot{};
+    if(!scan_snapshot||xQueuePeek(scan_snapshot,&snapshot,0)!=pdTRUE)return false;
+    for(uint8_t i=0;i<snapshot.count;++i){
+        const auto& d=snapshot.devices[i];
+        if(!strcasecmp(d.address,target)&&d.address_type==uint8_t(target_type)&&
+           !strncmp(d.name,"ZYD_",4))return true;
+    }
+    return false;
+}
+
 void connect() {
     ui_phase.store(UiRadioPhase::Connecting);
     if (!target[0]) {
@@ -238,6 +266,15 @@ void connect() {
     ui_phase.store(UiRadioPhase::Ready);
     logHeap("BLE_after_connect");
     logf("BLE CONNECTED; use ble gatt to enumerate");
+    // Only after explicit user selection and connection to a scanned ZYD target.
+    // Standard CCCD enable; no application command. Manual subscribe remains
+    // available for a known owner-selected device absent from the scan cache.
+    if(targetWasScannedZyd()){
+        Request live{};live.op=Operation::Subscribe;
+        strlcpy(live.first,"fff0",sizeof(live.first));strlcpy(live.second,"fff2",sizeof(live.second));
+        logf("BLE AIR6 requesting live FFF0/FFF2 notifications");
+        subscribe(live);
+    }
 }
 
 std::map<std::string, BLERemoteService*>* discoverOnce() {
@@ -404,6 +441,9 @@ void runWorker(void*) {
             break;
         case Operation::Status:
             logHeap("BLE_status");
+            { auto live=pure_ble_telemetry();
+              logf("BLE AIR6 valid_mask=0x%04X mode=%d left=%d right=%d light=%d (values only valid with corresponding mask bits)",unsigned(live.valid_mask),live.mode,live.left,live.right,live.headlight);
+              int16_t raw=0;if(pure_ble_motion_raw(raw))logf("BLE AIR6 motion_raw=%d (uncalibrated) speed_test=%d",int(raw),(live.valid_mask&T_SPEED)?int(live.speed_kmh):-1); }
             logf("BLE STATUS target=%s connected=%d initialized=%d candidate_decode=%d",
                  target[0] ? target : "(none)", connected(), radio_initialized, candidate_enabled.load());
             break;
@@ -468,12 +508,14 @@ void pure_ble_begin() {
     requests = xQueueCreate(6, sizeof(Request));
     logs = xQueueCreate(48, sizeof(Log));
     scan_snapshot=xQueueCreate(1,sizeof(UiBleSnapshot));
-    if (!requests || !logs || !scan_snapshot ||
+    air6_snapshot=xQueueCreate(1,sizeof(air6_rx::Sample));
+    if (!requests || !logs || !scan_snapshot || !air6_snapshot ||
         xTaskCreate(runWorker, "pureBLE", 8192, nullptr, 1, nullptr) != pdPASS) {
         if (requests) vQueueDelete(requests);
         if (logs) vQueueDelete(logs);
         if(scan_snapshot)vQueueDelete(scan_snapshot);
-        scan_snapshot=nullptr;
+        if(air6_snapshot)vQueueDelete(air6_snapshot);
+        scan_snapshot=nullptr;air6_snapshot=nullptr;
         requests = nullptr;
         logs = nullptr;
         Serial.println("BLE ERROR diagnostics allocation failed (radio not started)");
@@ -570,4 +612,21 @@ bool pure_ble_ui_request(const UiNetAction& action){
     }
     bool expected=false;if(!ui_pending.compare_exchange_strong(expected,true))return false;
     if(!enqueue(req)){ui_pending.store(false);ui_phase.store(UiRadioPhase::Error);return false;}return true;
+}
+
+Telemetry pure_ble_telemetry(){
+    const uint32_t generation=link_generation.load();
+    air6_rx::Sample sample{};
+    if(air6_snapshot)xQueuePeek(air6_snapshot,&sample,0);
+    const bool connected=link_up.load()&&generation==link_generation.load();
+    return air6_rx::snapshot(sample,connected,generation,millis());
+}
+
+bool pure_ble_motion_raw(int16_t& value){
+    const uint32_t generation=link_generation.load();
+    air6_rx::Sample sample{};
+    if(!air6_snapshot||xQueuePeek(air6_snapshot,&sample,0)!=pdTRUE)return false;
+    const bool connected=link_up.load()&&generation==link_generation.load();
+    if(!air6_rx::fresh(sample,connected,generation,millis()))return false;
+    value=sample.motion_raw;return true;
 }

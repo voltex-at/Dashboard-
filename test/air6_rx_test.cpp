@@ -1,0 +1,49 @@
+#include "air6_rx.h"
+#include <array>
+#include <cassert>
+#include <cstdio>
+using namespace air6_rx;
+// Synthetic regression packets; no user-specific raw frame or identifier.
+using Packet=std::array<uint8_t,kFrameBytes>;
+Packet frame(uint8_t flags,uint8_t type=0xA0){
+  Packet d{};d[0]=0xAB;d[1]=type;d[2]=kFrameBytes;d[6]=flags;
+  uint16_t crc=zyd_candidate::checksum(d.data(),23);
+  d[23]=uint8_t(crc);d[24]=uint8_t(crc>>8);return d;
+}
+int main(){
+  Sample s{};
+  assert(!snapshot(s,true,1,100).valid_mask);
+  for(unsigned mode=0;mode<3;++mode)for(unsigned bits=0;bits<8;++bits){
+    uint8_t f=uint8_t(0x20|mode|((bits&1)?0x10:0)|((bits&2)?0x40:0)|((bits&4)?0x80:0));
+    auto d=frame(f);assert(parse(d.data(),d.size(),s,1,100));
+    auto t=snapshot(s,true,1,200);
+    assert(t.valid_mask==(T_MODE|T_LEFT|T_RIGHT|T_HEADLIGHT|T_SPEED)&&t.mode==int(mode));
+    assert(t.headlight==bool(bits&1)&&t.left==bool(bits&2)&&t.right==bool(bits&4));
+  }
+  auto moving=frame(0x22);moving[19]=48;moving[8]=2;uint16_t movedCrc=zyd_candidate::checksum(moving.data(),23);
+  moving[23]=uint8_t(movedCrc);moving[24]=uint8_t(movedCrc>>8);
+  assert(parse(moving.data(),moving.size(),s,1,100)&&s.motion_raw==48);
+  auto provisional=snapshot(s,true,1,200);
+  assert((provisional.valid_mask&T_SPEED)&&provisional.speed_kmh==2&&provisional.speed_provisional&&provisional.motion_detected);
+  moving[18]=0xFF;moving[19]=0xFA;moving[8]=0;
+  movedCrc=zyd_candidate::checksum(moving.data(),23);moving[23]=uint8_t(movedCrc);moving[24]=uint8_t(movedCrc>>8);
+  assert(parse(moving.data(),moving.size(),s,1,100)&&s.motion_raw==-6);
+  assert(snapshot(s,true,1,200).motion_detected&&snapshot(s,true,1,200).speed_kmh==0);
+  auto d=frame(0x23);assert(parse(d.data(),d.size(),s,1,100));
+  assert(!(snapshot(s,true,1,200).valid_mask&T_MODE));
+  d=frame(0xB2);assert(parse(d.data(),d.size(),s,2,100));
+  assert(snapshot(s,true,2,1600).right);
+  assert(!snapshot(s,true,2,1601).valid_mask);
+  assert(!snapshot(s,false,2,200).valid_mask);
+  assert(!snapshot(s,true,3,200).valid_mask);
+  // A1 and related-model A0=00 frames must never overwrite A0 state.
+  auto a1=frame(0x72,0xA1);assert(!parse(a1.data(),a1.size(),s,2,300));
+  auto other=frame(0x72,0x00);assert(!parse(other.data(),other.size(),s,2,300));
+  assert(!parse(d.data(),24,s,2,300));assert(!parse(nullptr,25,s,2,300));
+  d[6]^=0x40;assert(!parse(d.data(),d.size(),s,2,300));
+  assert(snapshot(s,true,2,300).right&&!snapshot(s,true,2,300).left);
+  d=frame(0x72);assert(parse(d.data(),d.size(),s,4,UINT32_MAX-10));
+  assert(snapshot(s,true,4,25).left);
+  assert(!snapshot(s,true,4,2000).valid_mask);
+  puts("PASS: Air6 A0 CRC, mode, lights, indicators, stale/disconnect/reconnect, unknown frame rejection");
+}

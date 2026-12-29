@@ -1,0 +1,47 @@
+#pragma once
+#include "telemetry.h"
+#include "zyd_candidate_rx.h"
+#include <stddef.h>
+#include <stdint.h>
+
+// Pure Air6 Ultra FFF0/FFF2 receive-only decoder. The controlled bench tests
+// mapped A0 byte 6, not the related-model F1F2 protocol. No command encoder.
+namespace air6_rx {
+constexpr size_t kFrameBytes=25;
+constexpr uint32_t kTimeoutMs=1500;
+struct Sample {
+  uint32_t generation=0, stamp=0;
+  uint8_t flags=0;
+  bool valid=false;
+  int16_t motion_raw=0;
+  uint8_t display_speed=0;
+};
+inline bool parse(const uint8_t* d,size_t n,Sample& out,uint32_t generation,uint32_t now){
+  if(!d||n!=kFrameBytes||d[0]!=0xAB||d[1]!=0xA0||d[2]!=kFrameBytes)return false;
+  const uint16_t wire=uint16_t(d[23])|(uint16_t(d[24])<<8);
+  if(zyd_candidate::checksum(d,23)!=wire)return false;
+  const uint16_t raw=uint16_t((uint16_t(d[18])<<8)|d[19]);
+  out={generation,now,d[6],true,int16_t(zyd_candidate::wireSigned16(raw)),d[8]};
+  return true;
+}
+inline bool fresh(const Sample& s,bool connected,uint32_t generation,uint32_t now){
+  return connected&&s.valid&&s.generation==generation&&uint32_t(now-s.stamp)<=kTimeoutMs;
+}
+inline Telemetry snapshot(const Sample& s,bool connected,uint32_t generation,uint32_t now){
+  Telemetry t{};t.connected=connected;
+  if(!fresh(s,connected,generation,now))return t;
+  t.valid_mask=T_LEFT|T_RIGHT|T_HEADLIGHT;
+  // Byte 8 matched the factory display at 0–3 km/h; higher speeds are
+  // not independently checked. Use the integer display value, never convert
+  // the signed raw movement word without calibration.
+  t.speed_provisional=true;
+  t.motion_detected=s.motion_raw!=0||s.display_speed!=0;
+  if(s.display_speed<=150){t.valid_mask|=T_SPEED;t.speed_kmh=s.display_speed;}
+  t.left=(s.flags&0x40)!=0;
+  t.right=(s.flags&0x80)!=0;
+  t.headlight=(s.flags&0x10)!=0;
+  const uint8_t mode=s.flags&0x0F;
+  if(mode<=2){t.valid_mask|=T_MODE;t.mode=mode;}
+  return t;
+}
+} // namespace air6_rx

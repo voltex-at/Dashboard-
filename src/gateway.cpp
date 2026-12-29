@@ -58,6 +58,14 @@ void run(void*){
   server.on("/api/status",HTTP_GET,[&](){
     headers(server);if(!authorized(server))return;
     JsonDocument doc;doc["version"]=fwVersion;doc["session"]=sessionId;doc["connected"]=pure_ble_connected();doc["latest"]=capture_latest();doc["ip"]=address();doc["nfc"]=nfc_status();
+    const auto live=pure_ble_telemetry();auto l=doc["live"].to<JsonObject>();
+    l["valid_mask"]=live.valid_mask;
+    if(live.valid_mask&T_MODE)l["mode"]=live.mode;else l["mode"]=nullptr;
+    if(live.valid_mask&T_LEFT)l["left"]=live.left;else l["left"]=nullptr;
+    if(live.valid_mask&T_RIGHT)l["right"]=live.right;else l["right"]=nullptr;
+    if(live.valid_mask&T_HEADLIGHT)l["headlight"]=live.headlight;else l["headlight"]=nullptr;
+    if(live.valid_mask&T_SPEED)l["speed_test"]=live.speed_kmh;else l["speed_test"]=nullptr;
+    int16_t raw=0;if(pure_ble_motion_raw(raw))l["motion_raw"]=raw;else l["motion_raw"]=nullptr;
     const auto heap=heap_snapshot();auto h=doc["heap"].to<JsonObject>();h["internal_free"]=heap.internal_free;h["internal_largest"]=heap.internal_largest;h["internal_minimum"]=heap.internal_minimum;h["psram_free"]=heap.psram_free;
     const auto ota=ota_status();auto otaObj=doc["ota"].to<JsonObject>();
     otaObj["state"]=static_cast<uint8_t>(ota.state);otaObj["progress"]=ota.progress;

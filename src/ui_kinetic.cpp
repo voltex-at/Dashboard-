@@ -329,7 +329,7 @@ void icon_state(IconKind kind,int state) {
 }
 struct Ui {
     lv_obj_t* root=nullptr; lv_obj_t* background=nullptr;
-    lv_obj_t* clock=nullptr; lv_obj_t* mode=nullptr; lv_obj_t* speed=nullptr;
+    lv_obj_t* clock=nullptr; lv_obj_t* mode=nullptr; lv_obj_t* speed=nullptr; lv_obj_t* speed_unit=nullptr;
     lv_obj_t* battery=nullptr; lv_obj_t* power=nullptr;
     lv_obj_t* volts=nullptr; lv_obj_t* amps=nullptr; lv_obj_t* range=nullptr;
     lv_obj_t* trip=nullptr; lv_obj_t* odo=nullptr; lv_obj_t* avg=nullptr; lv_obj_t* temp=nullptr;
@@ -581,7 +581,7 @@ void ui_init() {
     if(apex()){
         label(u.root,30,61,195,F16,MUTED,speed);
         u.speed=label(u.root,19,75,220,&dash_speed_84,UNAVAILABLE,"--",LV_TEXT_ALIGN_CENTER);
-        label(u.root,25,167,210,F16,MUTED,"km/h",LV_TEXT_ALIGN_CENTER);
+        u.speed_unit=label(u.root,25,167,210,F16,MUTED,"km/h",LV_TEXT_ALIGN_CENTER);
         create_gauge(speedGauge,2,u.root,50,194,160,10);
         label(u.root,32,229,100,F12,MUTED,range);
         u.range=label(u.root,137,226,91,F18,UNAVAILABLE,"-- km",LV_TEXT_ALIGN_RIGHT);
@@ -605,7 +605,7 @@ void ui_init() {
         label(u.root,302,102,25,F12,UNAVAILABLE,"40",LV_TEXT_ALIGN_RIGHT);
         label(u.root,165,113,150,F12,MUTED,speed,LV_TEXT_ALIGN_CENTER);
         u.speed=label(u.root,160,124,160,&dash_speed_84,UNAVAILABLE,"--",LV_TEXT_ALIGN_CENTER);
-        label(u.root,167,210,146,F16,MUTED,"km/h",LV_TEXT_ALIGN_CENTER);
+        u.speed_unit=label(u.root,167,210,146,F16,MUTED,"km/h",LV_TEXT_ALIGN_CENTER);
         create_gauge(batteryGauge,0,u.root,20,145,78,70);
         create_gauge(motorGauge,1,u.root,382,145,78,70);
         label(u.root,107,144,31,F12,UNAVAILABLE,"100");
@@ -631,9 +631,15 @@ void ui_init() {
 void ui_update(const Telemetry& t) {
     last_telemetry=t;
     if(!u.root) return;
-    can_settings=ui_settings_allowed(demo_enabled,t.connected,(t.valid_mask&T_SPEED)!=0,t.speed_kmh);
-    can_network=ui_network_allowed(demo_enabled,t.connected,(t.valid_mask&T_SPEED)!=0,t.speed_kmh);
-    need_net_ack=ui_network_confirm_required(demo_enabled,t.connected,(t.valid_mask&T_SPEED)!=0);
+    const bool speedTrusted=(t.valid_mask&T_SPEED)!=0&&!t.speed_provisional;
+    can_settings=ui_settings_allowed(demo_enabled,t.connected,speedTrusted,t.speed_kmh);
+    can_network=ui_network_allowed(demo_enabled,t.connected,speedTrusted,t.speed_kmh);
+    need_net_ack=ui_network_confirm_required(demo_enabled,t.connected,speedTrusted);
+    // Provisional speed must never authorize settings. Any nonzero raw motion
+    // also closes connection menus, including when the display rounds to 0.
+    if(!demo_enabled&&t.connected&&t.speed_provisional&&t.motion_detected){
+        can_settings=false;can_network=false;need_net_ack=false;
+    }
     if(!can_settings && settings)close_settings();
     if(!can_network&&net){close_net();memset(&nextNet,0,sizeof(nextNet));}
     const bool speed=available(t,T_SPEED,t.speed_kmh), battery=available(t,T_BATTERY,t.battery_pct);
@@ -641,6 +647,7 @@ void ui_update(const Telemetry& t) {
     const lv_font_t* speedFont=(!apex()&&speed&&t.speed_kmh>=99.5f)?F48:&dash_speed_84;
     if(lv_obj_get_style_text_font(u.speed,0)!=speedFont)lv_obj_set_style_text_font(u.speed,speedFont,0);
     number(u.speed,t.speed_kmh,speed,"%.0f");
+    set_label(u.speed_unit,speed&&t.speed_provisional&&!demo_enabled?"km/h TEST":"km/h",speed&&t.speed_provisional&&!demo_enabled?0xF6AF6D:MUTED);
     number(u.battery,t.battery_pct,battery,"%.0f%%","--%");
     const lv_font_t* powerFont=power&&fabsf(t.power_w)>=999.5f?F22:(apex()?&lv_font_montserrat_32:F28);
     if(lv_obj_get_style_text_font(u.power,0)!=powerFont)lv_obj_set_style_text_font(u.power,powerFont,0);

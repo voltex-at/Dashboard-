@@ -1,4 +1,4 @@
-# Dashboardy 0.2.4 DEV: BLE–Wi-Fi research gateway
+# Dashboardy 0.2.5 DEV: BLE–Wi-Fi research gateway
 
 ## First use (bench only)
 Use the touchscreen Settings → BLE / Wi-Fi / Web panel as described in [CONNECTIVITY.md](CONNECTIVITY.md), or the equivalent USB commands below.
@@ -32,3 +32,6 @@ PN532 module in **I2C** mode (7-bit address 0x24). Compatible ISO14443-A test ta
 - GATT inventory and readable values, power-on/idle for 30–60 s.
 - SOC, speed/mode on original display, voltage/temperature if official app exposes them.
 - One marked change at a time for supported display settings or light state, stationary. If no updates are emitted automatically, provide a capture of the official app exchange using a permitted device-specific diagnostic workflow; do not assume related models use the same commands.
+
+## 0.2.5 live state
+The authenticated status endpoint and translated panel show CRC-checked A0 mode, two indicators, headlight and the provisional integer speed, plus the signed uncalibrated motion word. Null/dashes indicate missing or stale data; none of these controls send proprietary writes. See [the evidence and limits](AIR6_FFF2.md).

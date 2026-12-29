@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 #include "dashboard_lvgl_pool.h"
+#include "air6_rx.h"
 alignas(16) static unsigned char test_pool[LV_MEM_SIZE];
 static unsigned pool_calls=0;
 extern "C" void* dashboard_lvgl_pool_alloc(size_t bytes){assert(bytes==sizeof(test_pool));++pool_calls;return test_pool;}
@@ -37,6 +38,11 @@ static void collect_textareas(lv_obj_t* root,std::vector<lv_obj_t*>& result){
     if(lv_obj_check_type(root,&lv_textarea_class))result.push_back(root);
     for(uint32_t i=0;i<lv_obj_get_child_count(root);++i)collect_textareas(lv_obj_get_child(root,i),result);
 }
+static bool has_label(lv_obj_t* root,const char* text){
+    if(lv_obj_check_type(root,&lv_label_class)&&strcmp(lv_label_get_text(root),text)==0)return true;
+    for(uint32_t i=0;i<lv_obj_get_child_count(root);++i)if(has_label(lv_obj_get_child(root,i),text))return true;
+    return false;
+}
 int main(int argc,char**argv){
     const std::string out=argc==2?argv[1]:"/tmp";
     lv_init();assert(pool_calls==1);lv_tick_set_cb(get_tick);
@@ -44,6 +50,16 @@ int main(int argc,char**argv){
     lv_display_set_flush_cb(d,flush);lv_display_set_buffers(d,buffer,nullptr,sizeof(buffer),LV_DISPLAY_RENDER_MODE_PARTIAL);
     auto* input=lv_indev_create();lv_indev_set_type(input,LV_INDEV_TYPE_POINTER);lv_indev_set_read_cb(input,touch);lv_indev_set_display(input,d);
     ui_init();ui_update(Telemetry{});frame(d);save(out+"/offline.ppm");
+    // Synthetic CRC-checked A0, only confirmed fields. No speed/battery fill.
+    uint8_t a0[25]{};a0[0]=0xAB;a0[1]=0xA0;a0[2]=25;a0[6]=0x72;
+    uint16_t crc=zyd_candidate::checksum(a0,23);a0[23]=uint8_t(crc);a0[24]=uint8_t(crc>>8);
+    air6_rx::Sample sample{};assert(air6_rx::parse(a0,sizeof(a0),sample,1,100));
+    auto live=air6_rx::snapshot(sample,true,1,100);ui_update(live);frame(d);
+    assert(has_label(lv_screen_active(),"SPORT")&&has_label(lv_screen_active(),"--%")&&has_label(lv_screen_active(),"km/h TEST"));
+    save(out+"/air6-live.ppm");
+    ui_update(air6_rx::snapshot(sample,true,1,2000));frame(d);
+    assert(has_label(lv_screen_active(),"NO DATA"));
+    save(out+"/air6-stale.ppm");
     Telemetry t;t.connected=true;t.valid_mask=T_ALL;t.speed_kmh=25;t.battery_pct=78;t.voltage_v=49.2;t.current_a=8.5f;t.power_w=t.voltage_v*t.current_a;t.range_km=32;t.trip_km=4.8;t.odo_km=182;t.avg_kmh=18.6;t.temp_c=38;t.mode=2;t.left=true;t.headlight=true;
     ui_set_demo(true);ui_update(t);frame(d);
     // Verify actual user taps on native settings, selection, cancel and apply.
