@@ -393,7 +393,7 @@ bool queue_net(const UiNetAction& a){
     if(!can_network||(need_net_ack&&!netAck)||nextNet.kind!=UiNetKind::None)return false;
     nextNet=a;return true;
 }
-void simple_net(lv_event_t* e){UiNetAction a{};a.kind=static_cast<UiNetKind>(reinterpret_cast<intptr_t>(lv_event_get_user_data(e)));queue_net(a);}
+void simple_net(lv_event_t* e){UiNetAction a{};a.kind=static_cast<UiNetKind>(reinterpret_cast<intptr_t>(lv_event_get_user_data(e)));if(queue_net(a)&&a.kind==UiNetKind::OtaInstall)open_net(NetPage::Wifi);}
 void make_action(int x,int y,int w,int h,const char* text,UiNetKind kind){action(net,x,y,w,h,text,simple_net,reinterpret_cast<void*>(static_cast<intptr_t>(kind)));}
 void net_page_step(lv_event_t* e){
     const int step=static_cast<int>(reinterpret_cast<intptr_t>(lv_event_get_user_data(e)));
