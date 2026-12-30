@@ -148,9 +148,10 @@ int main(int argc,char**argv){
     // Restoring telemetry while reviewing must never auto-send.
     click(d,405,102);assert(has_label(lv_screen_active(),"Confirm"));
     click(d,320,281);assert(!ui_take_net_action(a));
+    click(d,350,170);assert(ui_take_net_action(a)&&a.kind==UiNetKind::BleMonitorRetry);
     b.basic=true;b.block=WriteBlock::None;b.control_ready=b.advanced_ready=true;
     ui_set_networks(b,w);frame(d);
-    assert(!ui_take_net_action(a));
+    click(d,350,170);assert(!ui_take_net_action(a));
     click(d,320,281);
     assert(ui_take_net_action(a)&&a.kind==UiNetKind::VehicleSetting&&a.setting_field==4&&a.setting_value==1);
     assert(!ui_take_net_action(a));

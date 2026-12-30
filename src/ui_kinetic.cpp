@@ -470,7 +470,11 @@ const char* monitor_text(){
     if(demo_enabled)return "DEMO";
     if(!last_telemetry.connected)return tr("Offline","Offline","Rozłączono");
     if(!last_telemetry.valid_mask)return tr("Waiting for data","Warte auf Daten","Brak bieżących danych");
-    if(last_telemetry.extended_live)return tr("Extended LIVE","Erweitert LIVE","Pełne LIVE");
+    if(last_telemetry.extended_live){
+        if(!bleState.basic)return tr("LIVE · no A0","LIVE · A0 fehlt","LIVE · brak A0");
+        if(!bleState.config)return tr("LIVE · no AB01","LIVE · AB01 fehlt","LIVE · brak AB01");
+        return tr("Extended LIVE","Erweitert LIVE","Pełne LIVE");
+    }
     if(bleState.monitor_state==1)return tr("Reading extended data","Erweiterte Daten laden","Odczyt danych rozszerz.");
     return tr("Basic LIVE","Basis-LIVE","Podstawowe LIVE");
 }
@@ -520,11 +524,18 @@ bool confirmReady(){
 }
 lv_obj_t* sendButton=nullptr;
 lv_obj_t* sendStatus=nullptr;
+lv_obj_t* reviewRetry=nullptr;
 lv_obj_t* bootButtons[2]{};
 void updateReview(){
     if(!sendButton||!sendStatus)return;
     const bool ready=confirmReady();
     enabled(sendButton,ready);
+    if(reviewRetry){
+        if(!ready&&bleState.block==WriteBlock::Basic&&!demo_enabled){
+            lv_obj_remove_flag(reviewRetry,LV_OBJ_FLAG_HIDDEN);
+            enabled(reviewRetry,!bleState.restoring&&bleState.phase!=UiRadioPhase::Connecting);
+        }else lv_obj_add_flag(reviewRetry,LV_OBJ_FLAG_HIDDEN);
+    }
     set_label(sendStatus,ready?tr("Wait for a new controller response.","Neue Steuergeräteantwort abwarten.","Poczekaj na nową odpowiedź sterownika."):blockText(),ready?MUTED:orange);
 }
 
@@ -614,7 +625,7 @@ void refresh_configuration(){
 void render_net(){
     if(net){if(passwordInput)lv_textarea_set_text(passwordInput,"");lv_obj_delete(net);}
     batteryTile=nullptr;menuTime=nullptr;ssidInput=passwordInput=keyboard=formError=nullptr;limitField=limitError=nullptr;
-    bootButtons[0]=bootButtons[1]=sendButton=sendStatus=nullptr;
+    bootButtons[0]=bootButtons[1]=sendButton=sendStatus=reviewRetry=nullptr;
     memset(advanced_values,0,sizeof(advanced_values));memset(detail_values,0,sizeof(detail_values));memset(vehicle_values,0,sizeof(vehicle_values));detail_status=nullptr;memset(vehicle_buttons,0,sizeof(vehicle_buttons));memset(vehicle_switch,0,sizeof(vehicle_switch));memset(vehicle_thumb,0,sizeof(vehicle_thumb));memset(config_values,0,sizeof(config_values));memset(choices,0,sizeof(choices));
     net=panel(u.root,0,0,480,320);lv_obj_set_style_bg_color(net,lv_color_hex(BG),0);lv_obj_set_style_bg_opa(net,LV_OPA_COVER,0);lv_obj_add_flag(net,LV_OBJ_FLAG_CLICKABLE);
     const char* title=netPage==NetPage::Advanced?tr("ADVANCED","ERWEITERT","ZAAWANSOWANE"):netPage==NetPage::LimitEditor?tr("SPEED LIMIT","TEMPOLIMIT","LIMIT PRĘDKOŚCI"):netPage==NetPage::Ble?tr("BLUETOOTH / BLE","BLUETOOTH / BLE","BLUETOOTH / BLE"):netPage==NetPage::Wifi?tr("OTA / WI-FI","OTA / WLAN","OTA / WI-FI"):netPage==NetPage::WifiForm?tr("CONNECT WI-FI","WLAN VERBINDEN","POŁĄCZ WI-FI"):netPage==NetPage::Details?tr("LIVE DETAILS","LIVE-DATEN","DANE LIVE"):netPage==NetPage::Nfc?"NFC":netPage==NetPage::OtaConfirm?"OTA":tr("SETTINGS","EINSTELLUNGEN","USTAWIENIA");
@@ -764,6 +775,10 @@ void render_net(){
           label(c,268,42,176,FH20,TEXT,old,LV_TEXT_ALIGN_RIGHT);
       }
       label(net,14,205,452,F12,MUTED,desired_field>=4?tr("Experimental write. Parked only. No throttle.","Testschreibzugriff. Stillstand. Kein Gas.","Zapis testowy. Postój. Nie naciskaj gazu."):tr("One setting changes. Other settings preserved.","Nur ein Parameter wird geändert.","Zmiana jednego parametru."));
+      // Recovery stays apart from Confirm so a tap cannot become a write.
+      if(desired_field>=4)
+          reviewRetry=action(net,297,148,160,44,tr("Retry LIVE","LIVE erneut","Ponów LIVE"),simple_net,
+                             reinterpret_cast<void*>(intptr_t(UiNetKind::BleMonitorRetry)),F16);
       sendStatus=label(net,14,226,452,F12,MUTED,"");
       action(net,14,264,180,44,tr("Cancel","Abbrechen","Anuluj"),net_back);
       sendButton=action(net,204,264,262,44,tr("Confirm","Bestätigen","Potwierdź"),vehicle_commit);
