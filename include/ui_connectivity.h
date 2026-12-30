@@ -8,9 +8,10 @@ constexpr uint8_t UI_NETWORK_MAX=20;
 enum class UiRadioPhase : uint8_t { Idle, Scanning, Connecting, Ready, Error };
 struct UiBleEntry { char name[49]; char address[18]; uint8_t address_type; int16_t rssi; };
 enum class WriteBlock : uint8_t { None, Standstill, Live, Config, Motion, Mode, Conflict, Monitor, Pending, Metric, Profile };
+enum class BleView : uint8_t { Cockpit, Inspect, Diagnostics };
 enum class SignalTrace : uint8_t { Silent, Packets, A1Only, BeforeF1, Expired, Current };
 struct UiBleSnapshot {
-  SignalTrace signal_trace;
+  SignalTrace signal_trace; uint8_t last_field,last_request,last_read;
   WriteBlock block; uint8_t lamp_hint; bool basic,live,config; bool restoring,signals_only;
   char saved_addr[18]; uint8_t saved_type; uint32_t session;
   UiRadioPhase phase; bool connected; bool lost,saved,reconnect; uint8_t count; uint8_t monitor_state, setting_result; bool control_ready,advanced_ready; UiBleEntry devices[UI_NETWORK_MAX];

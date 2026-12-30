@@ -19,5 +19,6 @@ bool pure_ble_motion_raw(int16_t& value);
 enum class BleSubmit { Invalid, Busy, Accepted };
 BleSubmit pure_ble_submit(const String& command);
 #include "ui_connectivity.h"
+void pure_ble_view(BleView view);
 UiBleSnapshot pure_ble_ui_snapshot();
 bool pure_ble_ui_request(const UiNetAction& action);

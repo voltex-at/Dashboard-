@@ -472,7 +472,7 @@ const char* phase_text(UiRadioPhase phase,bool connected){
 }
 const char* monitor_text(){
     if(demo_enabled)return "DEMO";
-    if(bleState.signals_only)return tr("FFF2 only · 0.2.6","Nur FFF2 · 0.2.6","Tylko FFF2 · 0.2.6");
+    if(bleState.connected&&bleState.signals_only)return tr("Auto · LIVE on demand","Auto · LIVE bei Bedarf","Auto · LIVE na żądanie");
     if(!last_telemetry.connected)return tr("Offline","Offline","Rozłączono");
     if(!last_telemetry.valid_mask)return tr("Waiting for data","Warte auf Daten","Brak bieżących danych");
     if(last_telemetry.extended_live){
@@ -503,9 +503,27 @@ const char* setting_value(unsigned field,unsigned value){
     if(field>=5){static char valueText[24];snprintf(valueText,sizeof(valueText),"%u km/h",value);return valueText;}
     return value?tr("ON","AN","WŁ"):tr("OFF","AUS","WYŁ");
 }
+const char* resultText(){
+    using Result=air6_settings::Result;
+    static char detail[110];
+    switch(static_cast<Result>(bleState.setting_result)){
+      case Result::Rejected:return tr("Not sent · check connection and stop","Nicht gesendet · Verbindung und Halt prüfen","Nie wysłano · sprawdź połączenie i postój");
+      case Result::Timeout:return tr("Change unconfirmed · check settings","Nicht bestätigt · Werte prüfen","Brak potwierdzenia · sprawdź ustawienia");
+      case Result::Different:
+        snprintf(detail,sizeof(detail),tr("%s · requested %u · read %u","%s · Soll %u · Ist %u","%s · żądano %u · odczyt %u"),
+            bleState.last_field==4?"Kickstart":setting_name(bleState.last_field),unsigned(bleState.last_request),unsigned(bleState.last_read));
+        return detail;
+      case Result::OtherChanged:return tr("Value matches · other fields differ","Wert stimmt · andere Felder abweichend","Wartość zgodna · różnią się inne pola");
+      case Result::NoLive:return tr("No fresh LIVE after write","Keine neuen LIVE-Daten","Po zapisie brak nowych danych LIVE");
+      case Result::NoConfig:return tr("No fresh config after write","Keine neue Konfiguration","Po zapisie brak nowej konfiguracji");
+      case Result::EscTimeout:return tr("ESC · no valid reply","ESC · keine gültige Antwort","ESC · brak poprawnej odpowiedzi");
+      default:return "";
+    }
+}
 const char* blockText(){
     if(demo_enabled)return tr("Demo · no writes","Demo · kein Schreiben","Demo · zapis wyłączony");
     if(!bleState.connected)return tr("Connect BLE","BLE verbinden","Połącz BLE");
+    if(bleState.signals_only||bleState.monitor_state==1)return tr("Starting LIVE automatically","LIVE startet automatisch","Uruchamianie LIVE");
 
     switch(bleState.block){
       case WriteBlock::Standstill:return tr("F1 · wait at rest for stable readings","F1 · im Stillstand auf stabile Werte warten","F1 · poczekaj na stabilne odczyty na postoju");
@@ -674,12 +692,12 @@ void render_net(){
       if(demo_enabled)status=tr("Demo: controls disabled","Demo: Steuerung gesperrt","Demo: sterowanie nieaktywne");
       else if(bleState.setting_result==1)status=tr("Waiting for scooter confirmation","Warte auf Bestätigung","Oczekiwanie na potwierdzenie");
       else if(bleState.setting_result==2){status=tr("Change confirmed by scooter","Änderung bestätigt","Zmiana potwierdzona");statusColor=GREEN;}
-      else if(bleState.setting_result==3||bleState.setting_result==4){status=tr("Not confirmed. No automatic retry.","Nicht bestätigt. Keine Wiederholung.","Brak potwierdzenia. Bez ponawiania.");statusColor=0xF6AF6D;}
+      else if(bleState.setting_result>=3&&resultText()[0]){status=resultText();statusColor=0xF6AF6D;}
       else if(bleState.control_ready){
           status=bleState.basic?tr("Parked - controls ready","Stillstand - Steuerung bereit","Postój - sterowanie gotowe"):tr("Parked · F1 LIVE only","Stillstand · nur F1 LIVE","Postój · tylko F1 LIVE");
           statusColor=GREEN;
       }
-      if(!bleState.control_ready&&bleState.setting_result!=1){status=blockText();statusColor=orange;}
+      if(!bleState.control_ready&&bleState.setting_result!=1&&!resultText()[0]){status=blockText();statusColor=orange;}
       label(net,14,74,452,F12,statusColor,status);
       for(unsigned i=0;i<2;i++){
           int x=12+int(i)*230;
@@ -718,7 +736,7 @@ void render_net(){
       const char* status=ready?tr("Bench mode - write, then verify","Prüfstand - schreiben, dann prüfen","Postój - zapis i weryfikacja"):tr("Requires fresh metric LIVE, Normal/Sport","Metrische Live-Daten, Normal/Sport","Wymagane LIVE, km/h, Normal/Sport");
       if(bleState.setting_result==1)status=tr("Waiting for controller","Warte auf Steuergerät","Oczekiwanie na sterownik");
       if(bleState.setting_result==2)status=tr("Confirmed by controller","Vom Steuergerät bestätigt","Potwierdzone przez sterownik");
-      if(bleState.setting_result==3||bleState.setting_result==4)status=tr("Not confirmed - no retry","Nicht bestätigt - kein Wiederholen","Niepotwierdzone - bez ponawiania");
+      if(bleState.setting_result>=3)status=resultText();
       if(bleState.setting_result==5)status=tr("ESC reply matches · effect unverified","ESC-Antwort passt · Wirkung ungeprüft","Zgodna odpowiedź ESC · efekt niepotwierdzony");
       if(bleState.setting_result==6)status=tr("ESC returned a different value","ESC meldet anderen Wert","ESC zwrócił inną wartość");
       if(bleState.setting_result==7)status=tr("ESC error response","ESC-Fehlermeldung","Sterownik ESC zwrócił błąd");
@@ -1063,6 +1081,14 @@ void ui_set_demo(bool enabled) {
     }
 }
 
+BleView ui_ble_view(){
+    switch(netPage){
+      case NetPage::Details:case NetPage::Menu:case NetPage::Advanced:case NetPage::LimitEditor:
+      case NetPage::VehicleConfirm:case NetPage::VehicleInfo:return BleView::Inspect;
+      case NetPage::Ble:case NetPage::Peer:return BleView::Diagnostics;
+      default:return BleView::Cockpit;
+    }
+}
 bool ui_radio_menu_active(){
     return netPage==NetPage::Wifi||netPage==NetPage::Networks||netPage==NetPage::WifiForm||netPage==NetPage::Ota||netPage==NetPage::OtaConfirm;
 }

@@ -1,6 +1,6 @@
-# Dashboardy Velocity 0.4.5 | PURE Air6 Ultra
+# Dashboardy Velocity 0.4.6 | PURE Air6 Ultra
 
-Signed OTA candidate for the secondary cockpit. Read [OTA installation](docs/OTA_045.md) and [vehicle controls and limitations](docs/DEV_044.md). USB installation is required when upgrading from a DEV build without a trusted public key. This firmware can send explicitly confirmed vehicle settings. It does not update the scooter firmware.
+First OTA field test for the secondary cockpit. Read [0.4.6 radio behaviour and test steps](docs/OTA_046.md). Read [OTA installation](docs/OTA_045.md) and [vehicle controls and limitations](docs/DEV_044.md). USB installation is required when upgrading from a DEV build without a trusted public key. This firmware can send explicitly confirmed vehicle settings. It does not update the scooter firmware.
 
 Target: **Waveshare ESP32-S3-Touch-LCD-3.5 rev 2.0** (not 3.5B). SPI ST7796 320×480 in landscape, FT6336 touch, 16 MB flash, 8 MB PSRAM. LVGL 9.2.2, Arduino-ESP32 2.x, PlatformIO. Velocity, Kinetic PRO (blue/violet), Kinetic SPORT (ice/copper) and independent APEX (asymmetric speed/data tiles) are selectable via the settings gear.
 

@@ -231,6 +231,11 @@ int main(int argc,char**argv){
     click(d,100,239);assert(has_label(lv_screen_active(),"20 km/h")&&!ui_take_net_action(a));
     shot("esc-review");click(d,340,286);
     assert(ui_take_net_action(a)&&a.setting_field==8&&a.setting_value==20&&a.session==11&&!ui_take_net_action(a));
+    assert(ui_ble_view()==BleView::Inspect);
+    b.setting_result=8;b.last_field=7;b.last_read=25;b.last_request=20;ui_set_networks(b,w);shot("limit-readback");
+    assert(has_label(lv_screen_active(),"Speed limit 3 · requested 20 · read 25"));
+    b.last_field=4;b.last_read=0;b.last_request=1;ui_set_networks(b,w);shot("start-readback");
+    assert(has_label(lv_screen_active(),"Kickstart · requested 1 · read 0"));
     b.setting_result=5;ui_set_networks(b,w);shot("esc-reply");
     assert(has_label(lv_screen_active(),"ESC reply matches · effect unverified"));
     b.setting_result=0;
@@ -287,11 +292,11 @@ int main(int argc,char**argv){
     assert(strcmp(lv_textarea_get_text(fields[0]),"Bench WiFi")==0);click(d,360,25);assert(!ui_take_net_action(a));
     lv_textarea_set_text(fields[1],"bench-test-password");frame(d);save(out+"/wifi-keyboard.ppm");click(d,360,25);
     assert(ui_take_net_action(a)&&a.kind==UiNetKind::WifiConnect&&strcmp(a.ssid,"Bench WiFi")==0&&strcmp(a.password,"bench-test-password")==0);
-    assert(!ui_take_net_action(a));w.connected=true;w.radio_on=true;strcpy(w.running_version,"0.4.5");w.ota_state=uint8_t(OtaState::Idle);w.rssi=-55;strcpy(w.ssid,"Bench WiFi");strcpy(w.ip,"192.168.1.23");strcpy(w.ota_message,"Check manually while stationary.");ui_set_networks(b,w);frame(d);shot("wifi-connected");click(d,350,259);shot("ota-connected");assert(has_label(lv_screen_active(),"OTA ready"));
+    assert(!ui_take_net_action(a));w.connected=true;w.radio_on=true;strcpy(w.running_version,"0.4.6");w.ota_state=uint8_t(OtaState::Idle);w.rssi=-55;strcpy(w.ssid,"Bench WiFi");strcpy(w.ip,"192.168.1.23");strcpy(w.ota_message,"Check manually while stationary.");ui_set_networks(b,w);frame(d);shot("wifi-connected");click(d,350,259);shot("ota-connected");assert(has_label(lv_screen_active(),"OTA ready"));
     click(d,230,276);assert(ui_take_net_action(a)&&a.kind==UiNetKind::OtaCheck);
     w.ota_state=uint8_t(OtaState::Checking);ui_set_networks(b,w);shot("ota-checking");click(d,230,276);assert(!ui_take_net_action(a));
     w.ota_state=uint8_t(OtaState::UpToDate);ui_set_networks(b,w);shot("ota-current");
-    w.ota_state=uint8_t(OtaState::Available);strcpy(w.ota_version,"0.4.6");ui_set_networks(b,w);shot("ota-available");click(d,230,276);frame(d);save(out+"/ota-confirm.ppm");
+    w.ota_state=uint8_t(OtaState::Available);strcpy(w.ota_version,"0.4.7");ui_set_networks(b,w);shot("ota-available");click(d,230,276);frame(d);save(out+"/ota-confirm.ppm");
     click(d,230,195);assert(ui_take_net_action(a)&&a.kind==UiNetKind::OtaInstall);
     w.ota_state=uint8_t(OtaState::Downloading);w.ota_progress=55;strcpy(w.ota_message,"Downloading");ui_set_networks(b,w);shot("ota-progress");assert(has_label(lv_screen_active(),"55%"));click(d,230,276);assert(!ui_take_net_action(a));
     w.ota_state=uint8_t(OtaState::Error);w.connected=false;w.radio_on=false;strcpy(w.ota_message,"Connection lost");ui_set_networks(b,w);shot("ota-error");

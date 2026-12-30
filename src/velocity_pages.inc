@@ -44,7 +44,7 @@ void bluetooth(){
         const char* status=monitor_text();
         if(!b.basic&&(b.live||b.signals_only||b.config)){
             switch(b.signal_trace){
-              case SignalTrace::BeforeF1:status=tr("A0 only before F1","A0 nur vor F1","A0 tylko przed F1");break;
+              case SignalTrace::BeforeF1:status=tr("Signals resume in cockpit","Blinker im Cockpit","Migacze wrócą na pulpicie");break;
               case SignalTrace::Expired:status=tr("A0 stream stopped","A0 unterbrochen","Przerwano odbiór A0");break;
               case SignalTrace::A1Only:status=tr("A1 seen, no A0","A1 da, kein A0","Odebrano A1, bez A0");break;
               case SignalTrace::Packets:status=tr("FFF2 data, no valid A0","FFF2 ohne gültiges A0","FFF2 bez poprawnej A0");break;
@@ -58,9 +58,9 @@ void bluetooth(){
         for(int i=0;i<3;i++){
             int x=8+i*156;card_bg(x,130,152,69);
             label(net,x+5,141,142,F12,MUTED,names[i],LV_TEXT_ALIGN_CENTER);
-            label(net,x+5,163,142,&dash_v16,valid[i]?lime:orange,valid[i]?"OK":tr("No data","Fehlt","Brak"),LV_TEXT_ALIGN_CENTER);
+            label(net,x+5,163,142,&dash_v16,valid[i]?lime:orange,valid[i]?"OK":(i&&b.signals_only?"AUTO":tr("No data","Fehlt","Brak")),LV_TEXT_ALIGN_CENTER);
         }
-        radio(8,253,244,56,b.signals_only?tr("Restore LIVE","LIVE aktivieren","Przywróć LIVE"):tr("Signals · 0.2.6","Blinker · 0.2.6","Migacze · 0.2.6"),UiNetKind::BleSignals,b.signals_only,!busy&&b.setting_result!=1);
+        radio(8,253,244,56,b.signals_only?tr("Test LIVE","LIVE testen","Test LIVE"):tr("Restore signals","Blinker aktivieren","Przywróć migacze"),UiNetKind::BleSignals,b.signals_only,!busy&&b.setting_result!=1);
         radio(260,253,212,56,tr("Disconnect","Trennen","Rozłącz"),UiNetKind::BleDisconnect,false,!busy);
     }else if(!busy&&b.count&&b.phase==UiRadioPhase::Ready&&!b.lost){
         constexpr int per=3;

@@ -4,7 +4,7 @@
 
 namespace air6_settings {
 enum class Field : uint8_t { Light, Cruise, Mode, Units, BootMode, Limit1, Limit2, Limit3, EscLimit };
-enum class Result : uint8_t { Idle, Waiting, Confirmed, Rejected, Timeout, EscMatch, EscDifferent, EscException };
+enum class Result : uint8_t { Idle, Waiting, Confirmed, Rejected, Timeout, EscMatch, EscDifferent, EscException, Different, OtherChanged, NoLive, NoConfig, EscTimeout };
 struct Command { uint8_t bytes[15]{}; uint8_t size=10; uint16_t config_flags=0; };
 inline uint8_t state_byte(uint16_t word){
     return uint8_t((word&3)|((word&0x0004)?4:0)|((word&0x8000)?8:0)|
@@ -111,6 +111,19 @@ inline bool encode(const air6_f1f2::Sample& live,const air6_f1f2::Sample& config
     if(limit_index>=0)d[5+limit_index]=value;
     const uint16_t crc=zyd_candidate::checksum(d,8);d[8]=uint8_t(crc);d[9]=uint8_t(crc>>8);
     return true;
+}
+// Never accept a write echo or a pre-request sample as controller readback.
+inline uint8_t observed(Field f,const air6_f1f2::Sample& l,const air6_f1f2::Sample& c){
+    if(f==Field::BootMode)return (l.frame.control_word&0x20)?1:0;
+    if(f>=Field::Limit1&&f<=Field::Limit3)return c.frame.mode_limits[unsigned(f)-unsigned(Field::Limit1)];
+    return 0;
+}
+inline Result diagnose(Field f,uint8_t wanted,const air6_f1f2::Sample& l,const air6_f1f2::Sample& c,
+                       uint32_t generation,uint32_t sent,uint32_t now){
+    if(!air6_f1f2::fresh(l,generation,now)||int32_t(l.stamp-sent)<=0)return Result::NoLive;
+    if(!air6_f1f2::fresh(c,generation,now)||int32_t(c.stamp-sent)<=0)return Result::NoConfig;
+    if(ordinary(f))return Result::Timeout;
+    return observed(f,l,c)==wanted?Result::OtherChanged:Result::Different;
 }
 inline bool confirmed(const Command& command,const air6_f1f2::Sample& live,const air6_f1f2::Sample& config,
                       uint32_t generation,uint32_t sent,uint32_t now,Field field){
