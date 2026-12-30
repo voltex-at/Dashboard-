@@ -370,6 +370,9 @@ lv_obj_t* config_values[7]{};
 lv_obj_t* advanced_values[4]{};
 lv_obj_t* limitField=nullptr;lv_obj_t* limitError=nullptr;
 uint8_t limit_index=2;
+constexpr uint8_t escIndex=3;
+constexpr uint8_t escField=uint8_t(air6_settings::Field::EscLimit);
+static_assert(escField==uint8_t(air6_settings::Field::Limit1)+escIndex,"ESC editor index");
 NetPage confirm_from=NetPage::Menu;
 lv_obj_t* detail_status=nullptr;
 uint8_t desired_field=0,desired_value=0;
@@ -489,6 +492,7 @@ const char* setting_name(unsigned i){
       case 4:return tr("Kickstart / start mode","Kickstart / Startmodus","Kickstart / tryb startu");
       case 5:return tr("Speed limit 1","Tempolimit 1","Limit prędkości 1");
       case 6:return tr("Speed limit 2","Tempolimit 2","Limit prędkości 2");
+      case escField:return tr("ESC · global limit","ESC · Gesamtlimit","ESC · limit główny");
       default:return tr("Speed limit 3","Tempolimit 3","Limit prędkości 3");
     }
 }
@@ -502,9 +506,9 @@ const char* setting_value(unsigned field,unsigned value){
 const char* blockText(){
     if(demo_enabled)return tr("Demo · no writes","Demo · kein Schreiben","Demo · zapis wyłączony");
     if(!bleState.connected)return tr("Connect BLE","BLE verbinden","Połącz BLE");
-    if(bleState.restoring)return tr("Renewing FFF2","FFF2 wird erneuert","Ponawianie FFF2");
+
     switch(bleState.block){
-      case WriteBlock::Basic:return tr("No A0 · wait 2.5 s at rest for F1","A0 fehlt · 2,5 s Stillstand für F1","Brak A0 · poczekaj 2,5 s na postoju na F1");
+      case WriteBlock::Standstill:return tr("F1 · wait at rest for stable readings","F1 · im Stillstand auf stabile Werte warten","F1 · poczekaj na stabilne odczyty na postoju");
       case WriteBlock::Live:return tr("No AB00 · Bluetooth > Retry LIVE","AB00 fehlt · Bluetooth > LIVE erneut","Brak AB00 · Bluetooth > Ponów LIVE");
       case WriteBlock::Config:return tr("No AB01 · Bluetooth > Retry LIVE","AB01 fehlt · Bluetooth > LIVE erneut","Brak AB01 · Bluetooth > Ponów LIVE");
       case WriteBlock::Motion:return tr("Motion detected","Bewegung erkannt","Wykryto ruch");
@@ -533,21 +537,15 @@ bool confirmReady(){
 }
 lv_obj_t* sendButton=nullptr;
 lv_obj_t* sendStatus=nullptr;
-lv_obj_t* reviewRetry=nullptr;
+
 lv_obj_t* bootButtons[2]{};
 void updateReview(){
     if(!sendButton||!sendStatus)return;
     const bool ready=confirmReady();
     enabled(sendButton,ready);
-    if(reviewRetry){
-        if(!ready&&bleState.block==WriteBlock::Basic&&!demo_enabled){
-            lv_obj_remove_flag(reviewRetry,LV_OBJ_FLAG_HIDDEN);
-            enabled(reviewRetry,!bleState.restoring&&bleState.phase!=UiRadioPhase::Connecting);
-        }else lv_obj_add_flag(reviewRetry,LV_OBJ_FLAG_HIDDEN);
-    }
     for(unsigned i=0;i<2;++i)if(lampChoices[i])select_btn(lampChoices[i],lampChoice==i+1);
-    const char* message=ready&&desired_field>=4&&!bleState.basic?
-        tr("F1 only · Confirm standstill and send","Nur F1 · Stillstand bestätigen und senden","Tylko F1 · Potwierdź postój i wyślij"):ready?tr("Wait for a new controller response.","Neue Steuergeräteantwort abwarten.","Poczekaj na nową odpowiedź sterownika."):blockText();
+    const char* message=ready?tr("Wait for a new controller response.","Neue Steuergeräteantwort abwarten.","Poczekaj na nową odpowiedź sterownika."):blockText();
+    if(ready&&desired_field==escField)message=tr("One ESC request · effect unverified","Ein ESC-Befehl · Wirkung ungeprüft","Jedna próba zapisu ESC · efekt niepotwierdzony");
     if(ecoChoice()&&!lampChoice)message=tr("Select the light setting to send.","Lichtzustand auswählen.","Wybierz stan świateł do wysłania.");
     set_label(sendStatus,message,ready?MUTED:orange);
 }
@@ -602,10 +600,11 @@ void boot_pick(lv_event_t* e){
 void edit_limit(lv_event_t* e){
     if(!canDraft())return;
     limit_index=uint8_t(reinterpret_cast<intptr_t>(lv_event_get_user_data(e)));
-    if(limit_index<3)open_net(NetPage::LimitEditor);
+    if(limit_index<=escIndex)open_net(NetPage::LimitEditor);
 }
 void limit_key(lv_event_t* e){
     if(!limitField)return;
+    if(limit_index==escIndex)set_label(limitError,"km/h",MUTED);
     const int key=int(reinterpret_cast<intptr_t>(lv_event_get_user_data(e)));
     if(key==10){lv_textarea_set_text(limitField,"");return;}
     if(key==11){lv_textarea_delete_char(limitField);return;}
@@ -616,8 +615,9 @@ void limit_review(lv_event_t*){
     const char* text=lv_textarea_get_text(limitField);
     unsigned value=0;bool valid=text&&*text&&strlen(text)<=3;
     if(valid)for(const char* p=text;*p;++p){if(*p<'0'||*p>'9'){valid=false;break;}value=value*10+unsigned(*p-'0');}
-    if(!valid||!air6_settings::valid_limit_value(value)){
-       set_label(limitError,tr("Enter 1–255","1–255 eingeben","Wpisz 1–255"),0xF6AF6D);return;
+    const bool esc=limit_index==escIndex;
+    if(!valid||!(esc?air6_settings::valid_esc_value(value):air6_settings::valid_limit_value(value))){
+       set_label(limitError,esc?tr("Enter 1–60","1–60 eingeben","Wpisz 1–60"):tr("Enter 1–255","1–255 eingeben","Wpisz 1–255"),0xF6AF6D);return;
     }
     desired_field=uint8_t(air6_settings::Field::Limit1)+limit_index;desired_value=uint8_t(value);
     reviewMode=last_telemetry.mode;confirm_from=NetPage::Advanced;open_net(NetPage::VehicleConfirm);
@@ -633,7 +633,7 @@ void refresh_configuration(){
 void render_net(){
     if(net){if(passwordInput)lv_textarea_set_text(passwordInput,"");lv_obj_delete(net);}
     batteryTile=nullptr;menuTime=nullptr;ssidInput=passwordInput=keyboard=formError=nullptr;limitField=limitError=nullptr;
-    bootButtons[0]=bootButtons[1]=sendButton=sendStatus=reviewRetry=nullptr;
+    bootButtons[0]=bootButtons[1]=sendButton=sendStatus=nullptr;
     memset(advanced_values,0,sizeof(advanced_values));memset(detail_values,0,sizeof(detail_values));memset(vehicle_values,0,sizeof(vehicle_values));detail_status=nullptr;memset(vehicle_buttons,0,sizeof(vehicle_buttons));memset(lampChoices,0,sizeof(lampChoices));memset(config_values,0,sizeof(config_values));memset(choices,0,sizeof(choices));
     net=panel(u.root,0,0,480,320);lv_obj_set_style_bg_color(net,lv_color_hex(BG),0);lv_obj_set_style_bg_opa(net,LV_OPA_COVER,0);lv_obj_add_flag(net,LV_OBJ_FLAG_CLICKABLE);
     const char* title=netPage==NetPage::Advanced?tr("ADVANCED","ERWEITERT","ZAAWANSOWANE"):netPage==NetPage::LimitEditor?tr("SPEED LIMIT","TEMPOLIMIT","LIMIT PRĘDKOŚCI"):netPage==NetPage::Ble?tr("BLUETOOTH / BLE","BLUETOOTH / BLE","BLUETOOTH / BLE"):netPage==NetPage::Wifi?tr("OTA / WI-FI","OTA / WLAN","OTA / WI-FI"):netPage==NetPage::WifiForm?tr("CONNECT WI-FI","WLAN VERBINDEN","POŁĄCZ WI-FI"):netPage==NetPage::Details?tr("LIVE DETAILS","LIVE-DATEN","DANE LIVE"):netPage==NetPage::Nfc?"NFC":netPage==NetPage::OtaConfirm?"OTA":tr("SETTINGS","EINSTELLUNGEN","USTAWIENIA");
@@ -719,14 +719,17 @@ void render_net(){
       if(bleState.setting_result==1)status=tr("Waiting for controller","Warte auf Steuergerät","Oczekiwanie na sterownik");
       if(bleState.setting_result==2)status=tr("Confirmed by controller","Vom Steuergerät bestätigt","Potwierdzone przez sterownik");
       if(bleState.setting_result==3||bleState.setting_result==4)status=tr("Not confirmed - no retry","Nicht bestätigt - kein Wiederholen","Niepotwierdzone - bez ponawiania");
-      if(!ready)status=blockText();
-      label(net,14,58,452,F12,ready?GREEN:orange,status);
+      if(bleState.setting_result==5)status=tr("ESC reply matches · effect unverified","ESC-Antwort passt · Wirkung ungeprüft","Zgodna odpowiedź ESC · efekt niepotwierdzony");
+      if(bleState.setting_result==6)status=tr("ESC returned a different value","ESC meldet anderen Wert","ESC zwrócił inną wartość");
+      if(bleState.setting_result==7)status=tr("ESC error response","ESC-Fehlermeldung","Sterownik ESC zwrócił błąd");
+      if(!ready&&bleState.setting_result==0)status=blockText();
+      label(net,14,58,452,F12,ready&&bleState.setting_result<3?GREEN:orange,status);
       card_bg(12,76,456,62);
       label(net,22,82,235,F12,MUTED,tr("Kickstart / start mode","Kickstart / Startmodus","Kickstart / tryb startu"));
       advanced_values[3]=label(net,22,100,74,F22,TEXT,"--");
       label(net,85,105,145,F12,0xF6AF6D,tr("Polarity untested","Polarität ungeprüft","Znaczenie niepotw."));
       for(unsigned j=0;j<2;j++){auto* b=action(net,260+j*100,85,96,44,j?"1":"0",boot_pick,reinterpret_cast<void*>(intptr_t(j)),F16);bootButtons[j]=b;if(!canDraft()){lv_obj_add_state(b,LV_STATE_DISABLED);lv_obj_set_style_opa(b,LV_OPA_50,LV_STATE_DISABLED);}}
-      label(net,14,149,452,F12,MUTED,tr("Speed settings · controller","Tempolimits · Steuergerät","Limity prędkości · sterownik"));
+      label(net,14,149,452,F12,MUTED,tr("Ride profiles · km/h","Fahrprofile · km/h","Profile jazdy · km/h"));
       for(unsigned i=0;i<3;i++){
           int x=12+i*154;
           card_bg(x,166,148,95);
@@ -737,21 +740,28 @@ void render_net(){
           if(!canDraft()){lv_obj_add_state(b,LV_STATE_DISABLED);lv_obj_set_style_opa(b,LV_OPA_50,LV_STATE_DISABLED);}
       }
 
-      action(net,12,268,456,44,tr("Raw parameters","Rohparameter","Surowe parametry"),net_open,reinterpret_cast<void*>(static_cast<intptr_t>(NetPage::VehicleInfo)),F12);
+      auto* escButton=action(net,12,268,226,44,setting_name(escField),edit_limit,reinterpret_cast<void*>(intptr_t(escIndex)),F16);
+      primary(escButton);enabled(escButton,canDraft());
+      action(net,246,268,222,44,tr("Raw parameters","Rohparameter","Surowe parametry"),net_open,reinterpret_cast<void*>(static_cast<intptr_t>(NetPage::VehicleInfo)),F12);
       refresh_advanced();return;
     }
     if(netPage==NetPage::LimitEditor){
+      const bool esc=limit_index==escIndex;
       char info[48];snprintf(info,sizeof(info),"%s %u",tr("Mode","Modus","Tryb"),limit_index+1);
       card_bg(12,62,183,143);
-      label(net,24,65,159,F16,MUTED,info);
-      char current[24];snprintf(current,sizeof(current),"%u km/h",unsigned(last_telemetry.config_limits[limit_index+1]));
-      label(net,24,85,159,F12,MUTED,tr("Current value","Aktueller Wert","Obecna wartość"));
-      label(net,24,101,159,FH20,TEXT,current);
-      char original[8];snprintf(original,sizeof(original),"%u",unsigned(last_telemetry.config_limits[limit_index+1]));
+      label(net,24,65,159,F16,MUTED,esc?tr("ESC limit","ESC-Limit","Limit ESC"):info);
+      char current[24]={},original[8]={};
+      if(!esc){
+          const unsigned value=last_telemetry.config_limits[limit_index+1];
+          snprintf(current,sizeof(current),"%u km/h",value);
+          snprintf(original,sizeof(original),"%u",value);
+      }
+      label(net,24,85,159,F12,MUTED,esc?tr("Current limit unknown","Istwert unbekannt","Bieżący limit nieznany"):tr("Current value","Aktueller Wert","Obecna wartość"));
+      label(net,24,101,159,FH20,TEXT,esc?"-- km/h":current);
       limitField=input_field(23,130,161,50,original,false);
       lv_textarea_set_accepted_chars(limitField,"0123456789");lv_textarea_set_max_length(limitField,3);
       lv_obj_set_style_text_font(limitField,F28,0);lv_textarea_set_cursor_pos(limitField,LV_TEXTAREA_CURSOR_LAST);
-      limitError=label(net,24,183,159,F12,MUTED,tr("km/h · experimental","km/h · experimentell","km/h · testowe"));
+      limitError=label(net,24,183,159,F12,MUTED,esc?"km/h":tr("km/h · experimental","km/h · experimentell","km/h · testowe"));
       const int keys[]={1,2,3,4,5,6,7,8,9,10,0,11};
       for(int i=0;i<12;i++){
           char digit[2]={char('0'+keys[i]),0};
@@ -780,7 +790,10 @@ void render_net(){
       label(c,13,12,430,F16,MUTED,setting_name(desired_field));
       label(c,13,48,148,F12,MUTED,tr("Requested value","Neuer Wert","Nowa wartość"));
       label(c,13,70,430,&dash_v22,orange,setting_value(desired_field,desired_value));
-      if(desired_field>=5){
+      if(desired_field==escField){
+          label(c,213,50,228,F12,MUTED,tr("Separate from profiles 1–3","Getrennt von Profil 1–3","Osobno od profili 1–3"),LV_TEXT_ALIGN_RIGHT);
+          label(c,213,76,228,F16,TEXT,tr("Current limit unknown","Istwert unbekannt","Bieżący limit nieznany"),LV_TEXT_ALIGN_RIGHT);
+      }else if(desired_field>=5){
           char old[24];snprintf(old,sizeof(old),"%u km/h",unsigned(last_telemetry.config_limits[desired_field-4]));
           label(c,268,22,176,F12,MUTED,tr("Controller value","Steuergerät","W sterowniku"),LV_TEXT_ALIGN_RIGHT);
           label(c,268,42,176,FH20,TEXT,old,LV_TEXT_ALIGN_RIGHT);
@@ -797,10 +810,6 @@ void render_net(){
                                     reinterpret_cast<void*>(intptr_t(i+1)),F16);
       }
       label(net,14,205,452,F12,MUTED,desired_field>=4?tr("Experimental write. Parked only. No throttle.","Testschreibzugriff. Stillstand. Kein Gas.","Zapis testowy. Postój. Nie naciskaj gazu."):tr("Confirm only at a standstill. No throttle.","Nur im Stand bestätigen. Kein Gas.","Zatwierdź tylko na postoju. Nie naciskaj gazu."));
-      // Recovery stays apart from Confirm so a tap cannot become a write.
-      if(desired_field>=4)
-          reviewRetry=action(net,297,148,160,44,tr("Retry LIVE","LIVE erneut","Ponów LIVE"),simple_net,
-                             reinterpret_cast<void*>(intptr_t(UiNetKind::BleMonitorRetry)),F16);
       sendStatus=label(net,14,226,452,F12,MUTED,"");
       action(net,14,264,180,44,tr("Cancel","Abbrechen","Anuluj"),net_back);
       sendButton=action(net,204,264,262,44,tr("Confirm","Bestätigen","Potwierdź"),vehicle_commit);

@@ -3,9 +3,9 @@
 #include <cstring>
 
 namespace air6_settings {
-enum class Field : uint8_t { Light, Cruise, Mode, Units, BootMode, Limit1, Limit2, Limit3 };
-enum class Result : uint8_t { Idle, Waiting, Confirmed, Rejected, Timeout };
-struct Command { uint8_t bytes[10]{}; uint16_t config_flags=0; };
+enum class Field : uint8_t { Light, Cruise, Mode, Units, BootMode, Limit1, Limit2, Limit3, EscLimit };
+enum class Result : uint8_t { Idle, Waiting, Confirmed, Rejected, Timeout, EscMatch, EscDifferent, EscException };
+struct Command { uint8_t bytes[15]{}; uint8_t size=10; uint16_t config_flags=0; };
 inline uint8_t state_byte(uint16_t word){
     return uint8_t((word&3)|((word&0x0004)?4:0)|((word&0x8000)?8:0)|
         ((word&0x0200)?16:0)|((word&0x0020)?32:0)|((word&0x0040)?64:0)|((word&0x0800)?128:0));
@@ -27,23 +27,40 @@ inline bool modeMatches(const zyd_candidate::Frame& f){
     const auto gear=f.control_word&3;
     return f.mode<=2&&(gear==f.mode||(f.mode==0&&gear==3));
 }
-// A0 is a veto whenever present. A continuous F1 standstill is sufficient
-// for ordinary controls on the observed Air6 profile.
+// A0 is not a prerequisite. Use both current F1 speed words and a sustained
+// run of zero readings. Recent independent motion always vetoes a write.
 inline bool parkedF1(const air6_f1f2::Sample& l,const air6_f1f2::Sample& c,uint32_t g,uint32_t now){
     return air6_f1f2::fresh(l,g,now)&&air6_f1f2::fresh(c,g,now)&&
         l.frame.type==zyd_candidate::Frame::Type::Live&&l.parked&&
         uint32_t(now-l.stamp)<=650&&!l.frame.speed_word_a&&!l.frame.speed_word_b&&
         advanced_profile(c.frame,0);
 }
-// Shared by the screen and BLE worker. A stale nonzero A0 never
-// authorizes the fallback. Require fresh data from both F1 subtypes.
-inline bool parkedFor(Field field,bool basic,bool basicMoving,
+inline bool parkedFor(Field field,bool motion,
                       const air6_f1f2::Sample& l,const air6_f1f2::Sample& c,uint32_t g,uint32_t now){
-    if(basicMoving||l.frame.speed_word_a||l.frame.speed_word_b)return false;
-    if(!air6_f1f2::fresh(l,g,now)||!air6_f1f2::fresh(c,g,now))return false;
-    if(basic)return true;
-    if(!parkedF1(l,c,g,now))return false;
+    if(motion||!parkedF1(l,c,g,now))return false;
     return ordinary(field)||(l.stable_stop&&uint32_t(now-c.stamp)<=650);
+}
+
+// Separate candidate ESC transaction. This is the protocol input range from
+// Pure Unlock, not a physical speed rating. Never truncate or silently clamp.
+inline bool valid_esc_value(unsigned kph){return kph>=1&&kph<=60;}
+inline void encodeEsc(uint8_t kph,Command& out){
+    constexpr uint8_t header[]={1,0x17,0,32,0,1,0,32,0,1,2};
+    out.size=15;
+    std::memcpy(out.bytes,header,sizeof(header));
+    uint16_t tenths=uint16_t(kph)*10;
+    out.bytes[11]=uint8_t(tenths>>8);out.bytes[12]=uint8_t(tenths);
+    const uint16_t check=zyd_candidate::checksum(out.bytes,13);
+    out.bytes[13]=uint8_t(check);out.bytes[14]=uint8_t(check>>8);
+}
+// Only accept one complete, CRC-checked response. A matching word is
+// diagnostic evidence, not proof of persistence or an effective speed.
+inline Result escResponse(const uint8_t* d,size_t n,uint16_t tenths){
+    if(!d||(n!=5&&n!=7)||d[0]!=1)return Result::Idle;
+    if(zyd_candidate::checksum(d,n-2)!=(d[n-2]|(uint16_t(d[n-1])<<8)))return Result::Idle;
+    if(n==5&&d[1]==0x97)return Result::EscException;
+    if(n!=7||d[1]!=0x17||d[2]!=2)return Result::Idle;
+    return zyd_candidate::readBe16(d+3)==tenths?Result::EscMatch:Result::EscDifferent;
 }
 inline bool encode(const air6_f1f2::Sample& live,const air6_f1f2::Sample& config,
                    uint32_t generation,uint32_t now,Field field,uint8_t value,Command& out,uint8_t lampChoice=0){
@@ -51,6 +68,14 @@ inline bool encode(const air6_f1f2::Sample& live,const air6_f1f2::Sample& config
        live.frame.type!=zyd_candidate::Frame::Type::Live||config.frame.type!=zyd_candidate::Frame::Type::Configuration||
        live.frame.speed_word_a||live.frame.speed_word_b)return false;
     if(!modeMatches(live.frame))return false;
+    out=Command{};
+    if(field==Field::EscLimit){
+        if(!valid_esc_value(value)||!live.frame.mode||
+           !advanced_profile(config.frame,live.frame.control_word)||
+           !parkedFor(field,false,live,config,generation,now))return false;
+        encodeEsc(value,out);
+        return true;
+    }
     uint8_t state=state_byte(live.frame.control_word);
     if(live.frame.mode==0){
         if(!ordinary(field))return false;
@@ -89,6 +114,7 @@ inline bool encode(const air6_f1f2::Sample& live,const air6_f1f2::Sample& config
 }
 inline bool confirmed(const Command& command,const air6_f1f2::Sample& live,const air6_f1f2::Sample& config,
                       uint32_t generation,uint32_t sent,uint32_t now,Field field){
+    if(field==Field::EscLimit||command.size!=10)return false;
     if(!air6_f1f2::fresh(live,generation,now)||!air6_f1f2::fresh(config,generation,now)||
        int32_t(live.stamp-sent)<=0||int32_t(config.stamp-sent)<=0||
        live.frame.type!=zyd_candidate::Frame::Type::Live||config.frame.type!=zyd_candidate::Frame::Type::Configuration)return false;

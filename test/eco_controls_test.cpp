@@ -134,12 +134,12 @@ static void checks043(){
     History h;Command cmd{};
     for(int i=0;i<=25;++i){
         c.stamp=l.stamp=100+i*100;h.observe(l);
-        for(Field f:{Field::Units,Field::BootMode,Field::Limit1,Field::Limit2,Field::Limit3}){
-            assert(parkedFor(f,false,false,l,c,7,l.stamp)==(i>=(f==Field::Units?10:25)));
-            assert(!parkedFor(f,true,true,l,c,7,l.stamp));
-            assert(!parkedFor(f,false,true,l,c,7,l.stamp));
-            assert(!parkedFor(f,false,false,l,c,8,l.stamp));
-            assert(!parkedFor(f,false,false,l,c,7,l.stamp+651));
+        for(Field f:{Field::Units,Field::BootMode,Field::Limit1,Field::Limit2,Field::Limit3,Field::EscLimit}){
+            assert(parkedFor(f,false,l,c,7,l.stamp)==(i>=(f==Field::Units?10:25)));
+            assert(!parkedFor(f,true,l,c,7,l.stamp));
+
+            assert(!parkedFor(f,false,l,c,8,l.stamp));
+            assert(!parkedFor(f,false,l,c,7,l.stamp+651));
         }
     }
     for(int mode=0;mode<3;++mode)for(int units=0;units<2;++units)for(int lamp=0;lamp<2;++lamp){
@@ -150,7 +150,7 @@ static void checks043(){
         assert(confirmed(cmd,v,k,7,2600,2700,Field::Units));
     }
     l.frame.speed_word_a=1;l.stamp=2700;h.observe(l);
-    assert(!parkedFor(Field::BootMode,false,false,l,c,7,2700));
+    assert(!parkedFor(Field::BootMode,false,l,c,7,2700));
     puts("PASS: FFF2 recovery, units in each mode, stationary fallback, motion and stale vetoes");
 }
 int main(int argc,char** argv){

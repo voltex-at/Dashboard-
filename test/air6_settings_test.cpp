@@ -62,4 +62,27 @@ int main(){
     assert(!encode(l,c,7,290,Field::Limit3,25,cmd));
     l.frame.control_word&=~0x40;l.frame.speed_word_b=1;
     assert(!encode(l,c,7,290,Field::Limit3,25,cmd));
+    l.frame.speed_word_b=0;l.parked=l.stable_stop=true;l.stamp=c.stamp=300;
+    l.frame.control_word=0x0C01;l.frame.mode=1;
+    const uint8_t escExpected[]={1,0x17,0,0x20,0,1,0,0x20,0,1,2,0,0xC8,0x53,0x32};
+    assert(encode(l,c,7,300,Field::EscLimit,20,cmd));
+    assert(cmd.size==sizeof(escExpected)&&!memcmp(cmd.bytes,escExpected,sizeof(escExpected)));
+    assert(!confirmed(cmd,l,c,7,280,300,Field::EscLimit));
+    assert(escResponse(escExpected,sizeof(escExpected),200)==Result::Idle);
+    for(unsigned i=1;i<=60;++i){
+        assert(encode(l,c,7,300,Field::EscLimit,i,cmd));
+        assert(cmd.size==15&&zyd_candidate::readBe16(cmd.bytes+11)==i*10);
+    }
+    assert(!valid_esc_value(0)&&!valid_esc_value(61)&&!valid_esc_value(256));
+    assert(!encode(l,c,7,300,Field::EscLimit,61,cmd));
+    assert(!encode(l,c,8,300,Field::EscLimit,20,cmd));
+    assert(!encode(l,c,7,951,Field::EscLimit,20,cmd));
+    assert(encode(l,c,7,300,Field::Limit3,25,cmd)&&cmd.size==10);
+    l.stable_stop=false;assert(!encode(l,c,7,300,Field::EscLimit,20,cmd));l.stable_stop=true;
+    l.frame.mode=0;l.frame.control_word=0x0C00;
+    assert(!encode(l,c,7,300,Field::EscLimit,20,cmd));
+    uint8_t err[]={1,0x97,2,0,0};
+    assert(escResponse(err,5,200)==Result::Idle);
+    auto check=zyd_candidate::checksum(err,3);err[3]=check;err[4]=check>>8;
+    assert(escResponse(err,5,200)==Result::EscException);
 }

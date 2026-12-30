@@ -78,6 +78,11 @@ bool monitor_retried=false,setting_pending=false;
 uint32_t setting_sent=0;
 air6_settings::Field setting_field=air6_settings::Field::Light;
 air6_settings::Command setting_command{};
+// Only the worker opens a ticket. The callback can only resolve that ticket.
+// A delayed callback from another write cannot replace a more recent result.
+std::atomic<uint32_t> esc_ticket{0};
+uint16_t esc_serial=0;
+constexpr uint32_t replyMask=0xf0000000u;
 
 char target[18] = {};
 esp_ble_addr_type_t target_type = BLE_ADDR_TYPE_PUBLIC;
@@ -122,7 +127,7 @@ class ClientCallbacks final : public BLEClientCallbacks {
         link_up.store(true);
     }
     void onDisconnect(BLEClient*) override {
-        link_up.store(false);
+        link_up.store(false);esc_ticket.store(0);
         monitor_state.store(0);setting_result.store(0);
         ++link_generation;
         candidate_enabled.store(false);
@@ -188,6 +193,14 @@ void onNotify(BLERemoteCharacteristic* characteristic, uint8_t* data,
         uuid != "0000f1f2-0000-1000-8000-00805f9b34fb") return;
     if (svc !=
         "0000f1f0-0000-1000-8000-00805f9b34fb") return;
+    uint32_t ticket=esc_ticket.load();
+    if(ticket&&!(ticket&replyMask)&&generation==link_generation.load()){
+        const auto code=air6_settings::escResponse(data,len,uint16_t(ticket&0xfff));
+        if(code!=air6_settings::Result::Idle){
+            const auto response=ticket|(uint32_t(code)<<28);
+            esc_ticket.compare_exchange_strong(ticket,response);
+        }
+    }
     // The callback thread exclusively owns this parser; atomic generation
     // invalidates partial frames on connection/opt-in changes.
     static zyd_candidate::Stream candidate;
@@ -314,7 +327,7 @@ void connect(bool passive=false) {
     monitor_tx=nullptr;monitor_state.store(0);setting_pending=false;setting_result.store(0);
     logf("BLE CONNECT %s addr_type=%u", target, static_cast<unsigned int>(target_type));
     if (!client->connect(BLEAddress(std::string(target)), target_type)) {
-        link_up.store(false);
+        link_up.store(false);esc_ticket.store(0);
         logf("BLE ERROR connection failed; close official app and check address/type");
         ui_phase.store(UiRadioPhase::Error);return;
     }
@@ -466,10 +479,10 @@ void subscribe(const Request& req) {
 
 // F1F0/F1F1 is the normal monitor TX found in the owner's app.
 // The heartbeat was observed repeatedly in the owner's HCI logs. No generic
-// write endpoint, password operation, firmware transfer or tuning is exposed.
+// write endpoint. An explicit ESC limit action has its own fixed-size frame.
 bool monitorWrite(uint8_t* data,size_t n){
     if(!connected()||!monitor_tx||monitor_generation!=link_generation.load())return false;
-    const bool respond=!monitor_tx->canWriteNoResponse();
+    const bool respond=(n==15&&monitor_tx->canWrite())||!monitor_tx->canWriteNoResponse();
     if(respond&&!monitor_tx->canWrite())return false;
     monitor_tx->writeValue(data,n,respond);
     return connected();
@@ -553,7 +566,16 @@ void monitorTick(){
     const bool live_fresh=air6_f1f2::fresh(l,monitor_generation,now);
     if(live_fresh)monitor_state.store(2);
     else if(monitor_state.load()==2){monitor_started=now;monitor_state.store(1);}
-    if(setting_pending){
+    if(setting_pending&&setting_field==air6_settings::Field::EscLimit){
+        const auto code=uint8_t(esc_ticket.load()>>28);
+        const bool elapsed=uint32_t(now-setting_sent)>3000;
+        if(code||elapsed){
+            const uint8_t result=elapsed?uint8_t(air6_settings::Result::Timeout):code;
+            esc_ticket.store(0);setting_pending=false;
+            setting_result.store(result);
+            logf("BLE ESC response=%u (5 match, 6 mismatch, 7 exception, 4 timeout), no retry",unsigned(result));
+        }
+    }else if(setting_pending){
         if(full&&air6_settings::confirmed(setting_command,l,c,monitor_generation,setting_sent,now,setting_field)){
             setting_pending=false;setting_result.store(uint8_t(air6_settings::Result::Confirmed));logf("BLE setting confirmed by fresh reply");
         }else if(uint32_t(now-setting_sent)>3000){
@@ -589,8 +611,8 @@ void submitSetting(const Request& req){
     const bool full=readMonitor(l,c);
     const auto now=millis();
     const bool basic=air6_rx::fresh(a,link_up.load(),monitor_generation,now);
-    const bool moving=a.valid&&a.generation==monitor_generation&&(a.motion_raw||a.display_speed);
-    const bool parked=air6_settings::parkedFor(field,basic,moving,l,c,monitor_generation,now);
+    const bool moving=basic&&(a.motion_raw||a.display_speed);
+    const bool parked=air6_settings::parkedFor(field,moving,l,c,monitor_generation,now);
     if(!monitor_tx||!full||!parked||monitor_state.load()!=2||req.session!=monitor_generation||
        l.frame.mode!=req.source_mode||
        !air6_settings::encode(l,c,monitor_generation,now,field,req.value,cmd,req.lamp_choice)){
@@ -598,7 +620,13 @@ void submitSetting(const Request& req){
     }
     setting_result.store(uint8_t(air6_settings::Result::Waiting));
     setting_sent=millis();setting_field=field;setting_command=cmd;
-    setting_pending=monitorWrite(cmd.bytes,sizeof(cmd.bytes));
+    const bool esc=field==air6_settings::Field::EscLimit;
+    if(esc){
+        const uint32_t tag=(uint32_t(++esc_serial)<<12)|(uint32_t(req.value)*10);
+        esc_ticket.store(tag);
+    }
+    setting_pending=monitorWrite(cmd.bytes,cmd.size);
+    if(!setting_pending)esc_ticket.store(0);
     logf("BLE setting field=%u value=%u write=%s",unsigned(req.field),unsigned(req.value),setting_pending?"requested":"failed");
     if(!setting_pending)setting_result.store(uint8_t(air6_settings::Result::Rejected));
 }
@@ -712,7 +740,7 @@ void help() {
     Serial.println("  ble gatt | ble readall | ble read <service> <char> | ble subscribe <service> <char>");
     Serial.println("  ble decode on|off (F1F2 extended telemetry)");
     Serial.println("  ble disconnect | ble clear | ble status | ble help");
-    Serial.println("BLE monitor and guarded factory settings on the selected device; advanced writes bounded to captured factory profile.");
+    Serial.println("BLE monitor and guarded factory settings on the selected device; ESC limit experimental, requires stationary F1 and a known profile.");
 }
 
 bool enqueue(const Request& req) {
@@ -849,18 +877,19 @@ UiBleSnapshot pure_ble_ui_snapshot(){
     out.live=out.connected&&candidate_enabled.load()&&air6_f1f2::fresh(l,g,stamp);
     out.config=out.connected&&candidate_enabled.load()&&air6_f1f2::fresh(c,g,stamp);
     out.lamp_hint=out.live?l.lamp_hint:0;
-    const bool moving=a.valid&&a.generation==g&&(a.motion_raw||a.display_speed);
+    const bool moving=out.basic&&(a.motion_raw||a.display_speed);
     if(out.setting_result==1)out.block=WriteBlock::Pending;
     else if(!out.live)out.block=WriteBlock::Live;
     else if(!out.config)out.block=WriteBlock::Config;
     else if(moving||l.frame.speed_word_a||l.frame.speed_word_b)out.block=WriteBlock::Motion;
-    else if(!air6_settings::parkedFor(air6_settings::Field::Units,out.basic,moving,l,c,g,stamp))out.block=WriteBlock::Basic;
-    else if(out.monitor_state!=2||out.restoring||g!=link_generation.load())out.block=WriteBlock::Monitor;
+    else if(!air6_settings::advanced_profile(c.frame,0))out.block=WriteBlock::Profile;
+    else if(!air6_settings::parkedFor(air6_settings::Field::Units,moving,l,c,g,stamp))out.block=WriteBlock::Standstill;
+    else if(out.monitor_state!=2||g!=link_generation.load())out.block=WriteBlock::Monitor;
     else if(!air6_settings::modeMatches(l.frame))out.block=WriteBlock::Conflict;
     else{
         out.control_ready=true;
         if(!l.frame.mode)out.block=WriteBlock::Mode;
-        else if(!air6_settings::parkedFor(air6_settings::Field::BootMode,out.basic,moving,l,c,g,stamp))out.block=WriteBlock::Basic;
+        else if(!air6_settings::parkedFor(air6_settings::Field::BootMode,moving,l,c,g,stamp))out.block=WriteBlock::Standstill;
         else{
             out.advanced_ready=air6_settings::advanced_profile(c.frame,l.frame.control_word);
             if(!out.advanced_ready)out.block=l.frame.control_word&0x40?WriteBlock::Metric:WriteBlock::Profile;

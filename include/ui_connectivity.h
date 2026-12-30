@@ -7,7 +7,7 @@
 constexpr uint8_t UI_NETWORK_MAX=20;
 enum class UiRadioPhase : uint8_t { Idle, Scanning, Connecting, Ready, Error };
 struct UiBleEntry { char name[49]; char address[18]; uint8_t address_type; int16_t rssi; };
-enum class WriteBlock : uint8_t { None, Basic, Live, Config, Motion, Mode, Conflict, Monitor, Pending, Metric, Profile };
+enum class WriteBlock : uint8_t { None, Standstill, Live, Config, Motion, Mode, Conflict, Monitor, Pending, Metric, Profile };
 enum class SignalTrace : uint8_t { Silent, Packets, A1Only, BeforeF1, Expired, Current };
 struct UiBleSnapshot {
   SignalTrace signal_trace;

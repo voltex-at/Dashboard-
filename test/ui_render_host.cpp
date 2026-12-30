@@ -132,9 +132,9 @@ int main(int argc,char**argv){
     t.configuration_valid=true;t.config_flags=0x0100;t.config_limits[0]=3;t.config_limits[1]=6;t.config_limits[2]=15;t.config_limits[3]=25;ui_update(t);
     click(d,378,281);save(out+"/advanced-live.ppm");assert(has_label(lv_screen_active(),"25"));
     // Reproduce photographed state: extended live and config, no basic A0.
-    b.live=b.config=true;b.block=WriteBlock::Basic;b.control_ready=b.advanced_ready=false;
+    b.live=b.config=true;b.block=WriteBlock::Standstill;b.control_ready=b.advanced_ready=false;
     ui_set_networks(b,w);shot("advanced-no-a0");
-    assert(has_label(lv_screen_active(),"No A0 · wait 2.5 s at rest for F1"));
+    assert(has_label(lv_screen_active(),"F1 · wait at rest for stable readings"));
     for(int i=0;i<3;i++){
         click(d,80+154*i,235);assert(has_label(lv_screen_active(),"Review"));
         click(d,92,236);assert(has_label(lv_screen_active(),"Confirm"));
@@ -148,7 +148,7 @@ int main(int argc,char**argv){
     // Restoring telemetry while reviewing must never auto-send.
     click(d,405,102);assert(has_label(lv_screen_active(),"Confirm"));
     click(d,320,281);assert(!ui_take_net_action(a));
-    click(d,350,170);assert(ui_take_net_action(a)&&a.kind==UiNetKind::BleMonitorRetry);
+    click(d,350,170);assert(!ui_take_net_action(a));
     b.basic=true;b.block=WriteBlock::None;b.control_ready=b.advanced_ready=true;
     ui_set_networks(b,w);frame(d);
     click(d,350,170);assert(!ui_take_net_action(a));
@@ -189,7 +189,7 @@ int main(int argc,char**argv){
     for(int from=0;from<3;++from)for(int basic=0;basic<2;++basic){
         t.mode=from;t.lamp_pulsing=from==0;t.headlight=from!=0;
         b.session=11;b.setting_result=0;b.basic=basic;b.advanced_ready=basic&&from;
-        b.lamp_hint=from?2:0;b.block=!basic?WriteBlock::Basic:from?WriteBlock::None:WriteBlock::Mode;
+        b.lamp_hint=from?2:0;b.block=!basic?WriteBlock::Standstill:from?WriteBlock::None:WriteBlock::Mode;
         ui_update(t);ui_set_networks(b,w);frame(d);
         if(!from&&!basic){assert(has_label(lv_screen_active(),"Flashing"));shot("eco-pulse");}
         for(unsigned field=0;field<4;++field)for(int value=0;value<(field==2?3:2);++value){
@@ -222,6 +222,18 @@ int main(int argc,char**argv){
     assert(has_label(lv_screen_active(),"20 km/h")&&!ui_take_net_action(a));
     shot("limit-f1");click(d,340,286);
     assert(ui_take_net_action(a)&&a.setting_field==7&&a.setting_value==20&&a.session==11);
+    ui_set_networks(b,w);shot("esc-menu");click(d,100,290);
+    assert(has_label(lv_screen_active(),"Current limit unknown"));
+    click(d,100,239);assert(has_label(lv_screen_active(),"Enter 1–60"));
+    click(d,425,146);click(d,247,82);click(d,100,239);
+    assert(has_label(lv_screen_active(),"Enter 1–60")&&!ui_take_net_action(a));
+    click(d,247,274);click(d,336,82);click(d,336,274);shot("esc-editor");
+    click(d,100,239);assert(has_label(lv_screen_active(),"20 km/h")&&!ui_take_net_action(a));
+    shot("esc-review");click(d,340,286);
+    assert(ui_take_net_action(a)&&a.setting_field==8&&a.setting_value==20&&a.session==11&&!ui_take_net_action(a));
+    b.setting_result=5;ui_set_networks(b,w);shot("esc-reply");
+    assert(has_label(lv_screen_active(),"ESC reply matches · effect unverified"));
+    b.setting_result=0;
     ui_set_networks(b,w);frame(d);back();
     t.mode=0;t.lamp_pulsing=true;b.lamp_hint=2;b.advanced_ready=false;b.block=WriteBlock::Mode;
     ui_update(t);ui_set_networks(b,w);frame(d);
