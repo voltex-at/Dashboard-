@@ -10,7 +10,7 @@ struct Sample {
     uint32_t generation=0,stamp=0;
     bool valid=false;
     // Derived only from consecutive LIVE notifications, never from UI ticks.
-    bool parked=false, lamp_stable=false, pulsing=false;
+    bool stable_stop=false, parked=false, lamp_stable=false, pulsing=false;
     uint8_t lamp_hint=0; // 0 unknown, 1 off, 2 on
 };
 class History {
@@ -25,6 +25,7 @@ public:
         const bool zeroSpeed=!f.speed_word_a&&!f.speed_word_b;
         if(gap||!still||!zeroSpeed)stillSince=s.stamp;
         still=zeroSpeed;
+        s.stable_stop=still&&uint32_t(s.stamp-stillSince)>=2500;
         s.parked=still&&uint32_t(s.stamp-stillSince)>=1000;
         const bool lamp=(f.control_word&4)!=0;
         if(gap)hint=0;

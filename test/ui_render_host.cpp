@@ -134,7 +134,7 @@ int main(int argc,char**argv){
     // Reproduce photographed state: extended live and config, no basic A0.
     b.live=b.config=true;b.block=WriteBlock::Basic;b.control_ready=b.advanced_ready=false;
     ui_set_networks(b,w);shot("advanced-no-a0");
-    assert(has_label(lv_screen_active(),"No A0 · Bluetooth > Retry LIVE"));
+    assert(has_label(lv_screen_active(),"No A0 · wait 2.5 s at rest for F1"));
     for(int i=0;i<3;i++){
         click(d,80+154*i,235);assert(has_label(lv_screen_active(),"Review"));
         click(d,92,236);assert(has_label(lv_screen_active(),"Confirm"));
@@ -192,15 +192,16 @@ int main(int argc,char**argv){
         b.lamp_hint=from?2:0;b.block=!basic?WriteBlock::Basic:from?WriteBlock::None:WriteBlock::Mode;
         ui_update(t);ui_set_networks(b,w);frame(d);
         if(!from&&!basic){assert(has_label(lv_screen_active(),"Flashing"));shot("eco-pulse");}
-        for(unsigned field=0;field<3;++field)for(int value=0;value<(field==2?3:2);++value){
+        for(unsigned field=0;field<4;++field)for(int value=0;value<(field==2?3:2);++value){
             if(field==2&&value==from)continue;
-            int x=field==2?222+93*value:70+230*field+108*value;
-            click(d,x,field==2?216:154);
+            int x=field==3?138+83*value:field==2?222+93*value:70+230*field+108*value;
+            click(d,x,field==3?280:field==2?216:154);
             assert(has_label(lv_screen_active(),"Confirm")&&!ui_take_net_action(a));
             if(!from&&field){
                 click(d,335,289);assert(!ui_take_net_action(a));
                 click(d,279,154);
                 if(field==2&&value==2&&!basic)shot("eco-to-sport");
+                if(field==3&&value==1&&!basic)shot("eco-mph");
                 assert(!ui_take_net_action(a));
             }
             click(d,335,289);
@@ -210,6 +211,18 @@ int main(int argc,char**argv){
             ui_set_networks(b,w);frame(d);
         }
     }
+    // 0.4.3: sustained zero on F1 with no A0. Reproduce both user photos.
+    b.basic=false;b.advanced_ready=b.control_ready=true;b.block=WriteBlock::None;
+    t.mode=1;t.imperial=false;t.config_limits[3]=25;t.boot_flag=false;
+    ui_update(t);ui_set_networks(b,w);frame(d);click(d,378,281);
+    click(d,405,102);shot("start-f1");click(d,340,286);
+    assert(ui_take_net_action(a)&&a.setting_field==4&&a.setting_value==1&&a.session==11);
+    ui_set_networks(b,w);frame(d);click(d,390,228);
+    click(d,247,274);click(d,336,82);click(d,336,274);click(d,100,249);
+    assert(has_label(lv_screen_active(),"20 km/h")&&!ui_take_net_action(a));
+    shot("limit-f1");click(d,340,286);
+    assert(ui_take_net_action(a)&&a.setting_field==7&&a.setting_value==20&&a.session==11);
+    ui_set_networks(b,w);frame(d);back();
     t.mode=0;t.lamp_pulsing=true;b.lamp_hint=2;b.advanced_ready=false;b.block=WriteBlock::Mode;
     ui_update(t);ui_set_networks(b,w);frame(d);
     click(d,311,218);click(d,332,282);
@@ -243,7 +256,11 @@ int main(int argc,char**argv){
     click(d,130,99);assert(ui_take_net_action(a)&&a.address_type==2&&strcmp(a.address,"02:01:02:03:04:13")==0);
     click(d,390,280);click(d,373,103);
     assert(ui_take_net_action(a)&&a.kind==UiNetKind::BleConnect&&a.address_type==1&&strcmp(a.address,"02:01:02:03:04:05")==0);
-    b.connected=true;b.saved=true;b.monitor_state=3;ui_set_networks(b,w);t.valid_mask=0;t.extended_live=false;ui_update(t);shot("ble-linked");click(d,370,92);assert(ui_take_net_action(a)&&a.kind==UiNetKind::BleMonitorRetry);click(d,350,285);assert(ui_take_net_action(a)&&a.kind==UiNetKind::BleDisconnect);
+    b.connected=true;b.saved=true;b.monitor_state=3;ui_set_networks(b,w);t.valid_mask=0;t.extended_live=false;ui_update(t);shot("ble-linked");click(d,370,92);assert(ui_take_net_action(a)&&a.kind==UiNetKind::BleMonitorRetry);click(d,110,282);assert(ui_take_net_action(a)&&a.kind==UiNetKind::BleSignals);
+    b.signals_only=b.basic=true;ui_set_networks(b,w);shot("ble-026");
+    click(d,110,282);assert(ui_take_net_action(a)&&a.kind==UiNetKind::BleSignals);
+    b.signals_only=b.basic=false;ui_set_networks(b,w);frame(d);
+    click(d,350,285);assert(ui_take_net_action(a)&&a.kind==UiNetKind::BleDisconnect);
     b.connected=false;b.monitor_state=0;b.phase=UiRadioPhase::Idle;b.lost=true;
     ui_update(Telemetry{});ui_set_networks(b,w);shot("ble-lost");back();click(d,339,110);shot("wifi-idle");click(d,400,85);assert(ui_take_net_action(a)&&a.kind==UiNetKind::WifiScan);click(d,90,263);
     click(d,90,285);assert(ui_take_net_action(a)&&a.kind==UiNetKind::WifiScan);

@@ -50,7 +50,11 @@ void bluetooth(){
             label(net,x+5,141,142,F12,MUTED,names[i],LV_TEXT_ALIGN_CENTER);
             label(net,x+5,163,142,&dash_v16,valid[i]?lime:orange,valid[i]?"OK":tr("No data","Fehlt","Brak"),LV_TEXT_ALIGN_CENTER);
         }
-        radio(8,262,464,50,tr("Disconnect","Trennen","Rozłącz"),UiNetKind::BleDisconnect,false,!busy);
+        label(net,14,214,452,F12,MUTED,b.signals_only?
+          tr("Basic only · reconnect for extended LIVE","Basis · neu verbinden für erweitertes LIVE","Tylko migacze i dane podstawowe · wróć do LIVE"):
+          tr("0.2.6 reconnects with basic data only","0.2.6 verbindet nur mit Basisdaten","0.2.6 łączy ponownie tylko z danymi podstawowymi"));
+        radio(8,253,244,56,b.signals_only?tr("Restore LIVE","LIVE aktivieren","Przywróć LIVE"):tr("Signals · 0.2.6","Blinker · 0.2.6","Migacze · 0.2.6"),UiNetKind::BleSignals,b.signals_only,!busy&&b.setting_result!=1);
+        radio(260,253,212,56,tr("Disconnect","Trennen","Rozłącz"),UiNetKind::BleDisconnect,false,!busy);
     }else if(!busy&&b.count&&b.phase==UiRadioPhase::Ready&&!b.lost){
         constexpr int per=3;
         if(pageIndex*per>=b.count)pageIndex=0;

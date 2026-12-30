@@ -428,7 +428,7 @@ bool queue_net(const UiNetAction& a){
     if(!can_network||(need_net_ack&&!netAck)||nextNet.kind!=UiNetKind::None)return false;
     nextNet=a;return true;
 }
-void simple_net(lv_event_t* e){UiNetAction a{};a.kind=static_cast<UiNetKind>(reinterpret_cast<intptr_t>(lv_event_get_user_data(e)));if(queue_net(a)&&a.kind==UiNetKind::OtaInstall)open_net(NetPage::Ota);}
+void simple_net(lv_event_t* e){UiNetAction a{};a.kind=static_cast<UiNetKind>(reinterpret_cast<intptr_t>(lv_event_get_user_data(e)));a.session=bleState.session;if(queue_net(a)&&a.kind==UiNetKind::OtaInstall)open_net(NetPage::Ota);}
 void ble_pick(lv_event_t* e){
     int i=static_cast<int>(reinterpret_cast<intptr_t>(lv_event_get_user_data(e)));
     if(i<0||i>=bleState.count||bleState.connected||bleState.phase==UiRadioPhase::Scanning||bleState.phase==UiRadioPhase::Connecting)return;
@@ -469,6 +469,7 @@ const char* phase_text(UiRadioPhase phase,bool connected){
 }
 const char* monitor_text(){
     if(demo_enabled)return "DEMO";
+    if(bleState.signals_only)return tr("FFF2 only · 0.2.6","Nur FFF2 · 0.2.6","Tylko FFF2 · 0.2.6");
     if(!last_telemetry.connected)return tr("Offline","Offline","Rozłączono");
     if(!last_telemetry.valid_mask)return tr("Waiting for data","Warte auf Daten","Brak bieżących danych");
     if(last_telemetry.extended_live){
@@ -503,7 +504,7 @@ const char* blockText(){
     if(!bleState.connected)return tr("Connect BLE","BLE verbinden","Połącz BLE");
     if(bleState.restoring)return tr("Renewing FFF2","FFF2 wird erneuert","Ponawianie FFF2");
     switch(bleState.block){
-      case WriteBlock::Basic:return tr("No A0 · Bluetooth > Retry LIVE","A0 fehlt · Bluetooth > LIVE erneut","Brak A0 · Bluetooth > Ponów LIVE");
+      case WriteBlock::Basic:return tr("No A0 · wait 2.5 s at rest for F1","A0 fehlt · 2,5 s Stillstand für F1","Brak A0 · poczekaj 2,5 s na postoju na F1");
       case WriteBlock::Live:return tr("No AB00 · Bluetooth > Retry LIVE","AB00 fehlt · Bluetooth > LIVE erneut","Brak AB00 · Bluetooth > Ponów LIVE");
       case WriteBlock::Config:return tr("No AB01 · Bluetooth > Retry LIVE","AB01 fehlt · Bluetooth > LIVE erneut","Brak AB01 · Bluetooth > Ponów LIVE");
       case WriteBlock::Motion:return tr("Motion detected","Bewegung erkannt","Wykryto ruch");
@@ -520,15 +521,14 @@ bool canDraft(){
         last_telemetry.extended_live&&last_telemetry.configuration_valid&&
         !last_telemetry.imperial&&!last_telemetry.motion_detected&&can_network;
 }
-bool ecoChoice(){return reviewMode==0&&(desired_field==1||desired_field==2);}
+bool ecoChoice(){return reviewMode==0&&desired_field>=1&&desired_field<=3;}
 bool fieldReady(unsigned field){
     if(!bleState.control_ready||demo_enabled||last_telemetry.motion_detected||!can_network)return false;
-    if(field<3)return true;
-    if(field==3)return bleState.basic&&last_telemetry.mode>0;
+    if(field<=3)return true;
     return bleState.advanced_ready;
 }
 bool confirmReady(){
-    return fieldReady(desired_field)&&(desired_field>=4||reviewMode==last_telemetry.mode)&&
+    return fieldReady(desired_field)&&(reviewMode==last_telemetry.mode)&&
            (!ecoChoice()||lampChoice!=0);
 }
 lv_obj_t* sendButton=nullptr;
@@ -546,7 +546,8 @@ void updateReview(){
         }else lv_obj_add_flag(reviewRetry,LV_OBJ_FLAG_HIDDEN);
     }
     for(unsigned i=0;i<2;++i)if(lampChoices[i])select_btn(lampChoices[i],lampChoice==i+1);
-    const char* message=ready?tr("Wait for a new controller response.","Neue Steuergeräteantwort abwarten.","Poczekaj na nową odpowiedź sterownika."):blockText();
+    const char* message=ready&&desired_field>=4&&!bleState.basic?
+        tr("F1 only · Confirm standstill and send","Nur F1 · Stillstand bestätigen und senden","Tylko F1 · Potwierdź postój i wyślij"):ready?tr("Wait for a new controller response.","Neue Steuergeräteantwort abwarten.","Poczekaj na nową odpowiedź sterownika."):blockText();
     if(ecoChoice()&&!lampChoice)message=tr("Select the light setting to send.","Lichtzustand auswählen.","Wybierz stan świateł do wysłania.");
     set_label(sendStatus,message,ready?MUTED:orange);
 }
@@ -596,7 +597,7 @@ void boot_pick(lv_event_t* e){
     if(!canDraft())return;
     desired_field=uint8_t(air6_settings::Field::BootMode);
     desired_value=uint8_t(reinterpret_cast<intptr_t>(lv_event_get_user_data(e)));
-    confirm_from=NetPage::Advanced;open_net(NetPage::VehicleConfirm);
+    reviewMode=last_telemetry.mode;confirm_from=NetPage::Advanced;open_net(NetPage::VehicleConfirm);
 }
 void edit_limit(lv_event_t* e){
     if(!canDraft())return;
@@ -619,7 +620,7 @@ void limit_review(lv_event_t*){
        set_label(limitError,tr("Enter 1–255","1–255 eingeben","Wpisz 1–255"),0xF6AF6D);return;
     }
     desired_field=uint8_t(air6_settings::Field::Limit1)+limit_index;desired_value=uint8_t(value);
-    confirm_from=NetPage::Advanced;open_net(NetPage::VehicleConfirm);
+    reviewMode=last_telemetry.mode;confirm_from=NetPage::Advanced;open_net(NetPage::VehicleConfirm);
 }
 void refresh_configuration(){
     const auto& t=last_telemetry;
@@ -783,6 +784,10 @@ void render_net(){
           char old[24];snprintf(old,sizeof(old),"%u km/h",unsigned(last_telemetry.config_limits[desired_field-4]));
           label(c,268,22,176,F12,MUTED,tr("Controller value","Steuergerät","W sterowniku"),LV_TEXT_ALIGN_RIGHT);
           label(c,268,42,176,FH20,TEXT,old,LV_TEXT_ALIGN_RIGHT);
+      }
+      if(desired_field==4){
+          label(c,231,20,212,F12,MUTED,tr("Start flag · current","Startbit · aktuell","Bit startu · teraz"),LV_TEXT_ALIGN_RIGHT);
+          label(c,306,39,137,FH20,TEXT,last_telemetry.boot_flag?"1":"0",LV_TEXT_ALIGN_RIGHT);
       }
       if(ecoChoice()){
           label(c,221,16,222,F16,TEXT,tr("Lights · ECO","Licht · ECO","Światła · ECO"));
@@ -955,7 +960,7 @@ void ui_update(const Telemetry& t) {
     if(!can_network&&net){close_net();memset(&nextNet,0,sizeof(nextNet));if(nfcState.armed)nextNet.kind=UiNetKind::NfcCancel;}
     if(netPage==NetPage::Advanced&&draftChanged)render_net();
     if((netPage==NetPage::LimitEditor||(netPage==NetPage::VehicleConfirm&&desired_field>=4))&&
-        (draftChanged||changedConfig))open_net(NetPage::Advanced);
+        (draftChanged||changedConfig||modeChanged))open_net(NetPage::Advanced);
     if(netPage==NetPage::VehicleConfirm&&desired_field<4&&modeChanged)open_net(NetPage::Menu);
     if(netPage==NetPage::Menu){if(modeChanged)render_net();else refresh_vehicle();}
     if(netPage==NetPage::VehicleInfo)refresh_configuration();

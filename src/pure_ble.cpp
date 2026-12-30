@@ -4,6 +4,7 @@
 #include "air6_f1f2.h"
 #include "air6_settings.h"
 #include "air6_rx.h"
+#include "air6_channels.h"
 #include "memory_diag.h"
 #include <esp_bt_main.h>
 
@@ -30,7 +31,7 @@
 namespace {
 enum class Operation : uint8_t {
     Scan, Target, Connect, Gatt, Read, ReadAll, Subscribe, Disconnect, Clear, Status,
-    DecodeEnable, DecodeDisable, Pair, MonitorRetry, Setting
+    DecodeEnable, DecodeDisable, Pair, MonitorRetry, Signals, Setting
 };
 struct Request {
     Operation op;
@@ -53,8 +54,11 @@ QueueHandle_t f1_live = nullptr;
 QueueHandle_t f1_config = nullptr;
 std::atomic<bool> ui_pending{false};
 std::atomic<bool> restoring{false};
-uint32_t basicSince=0;
-bool basicRetryUsed=false;
+air6_channels::Recovery recovery;
+std::atomic<bool> signals_only{false};
+bool starting_extended=false;
+uint32_t basic_started=0;
+std::atomic<uint32_t> framesA0{0},framesA1{0};
 std::atomic<unsigned> outstanding{0};
 std::atomic<UiRadioPhase> ui_phase{UiRadioPhase::Idle};
 std::atomic<uint32_t> dropped{0};
@@ -111,6 +115,7 @@ void logPayload(const char* kind, const char* service, const char* uuid, const u
 class ClientCallbacks final : public BLEClientCallbacks {
     void onConnect(BLEClient*) override {
         candidate_enabled.store(false);
+        framesA0.store(0);framesA1.store(0);
         ++candidate_generation;
         ++link_generation;
         link_up.store(true);
@@ -158,17 +163,21 @@ void onNotify(BLERemoteCharacteristic* characteristic, uint8_t* data,
     logPayload(notification ? "NOTIFY" : "INDICATE", svc.c_str(), uuid.c_str(), data, len);
     // Keep independent newest CRC-checked A0 and A1 state. No allocation, radio I/O,
     // UI access or proprietary reply in this branch.
-    if(air6_snapshot&&air6_battery_snapshot&&link_up.load()&&generation==link_generation.load()&&
-        svc=="0000fff0-0000-1000-8000-00805f9b34fb"&&
-        uuid=="0000fff2-0000-1000-8000-00805f9b34fb"){
-        static air6_rx::Stream basic;
+    const bool legacy=svc=="0000fff0-0000-1000-8000-00805f9b34fb"&&uuid=="0000fff2-0000-1000-8000-00805f9b34fb";
+    const bool extended=svc=="0000f1f0-0000-1000-8000-00805f9b34fb"&&uuid=="0000f1f2-0000-1000-8000-00805f9b34fb";
+    if(!legacy&&!extended)return;
+    if(air6_snapshot&&air6_battery_snapshot&&link_up.load()&&generation==link_generation.load()){
+        // Independent buffers per characteristic. Accept only complete A0/A1
+        // datagrams with their own header, length and CRC, even on a shared stream.
+        static air6_rx::Stream streams[2];
+        auto& basic=streams[legacy?0:1];
         const uint32_t stamp=millis();
         basic.feed(data,len,generation,stamp,[&](const uint8_t* frame){
             if(!link_up.load()||generation!=link_generation.load())return;
             air6_rx::Sample sample{};
             air6_rx::BatterySample battery{};
-            if(air6_rx::parse(frame,25,sample,generation,stamp))xQueueOverwrite(air6_snapshot,&sample);
-            else if(air6_rx::parse_battery(frame,25,battery,generation,stamp))xQueueOverwrite(air6_battery_snapshot,&battery);
+            if(air6_rx::parse(frame,25,sample,generation,stamp)){++framesA0;xQueueOverwrite(air6_snapshot,&sample);}
+            else if(air6_rx::parse_battery(frame,25,battery,generation,stamp)){++framesA1;xQueueOverwrite(air6_battery_snapshot,&battery);}
         });
     }
     // Separate CRC-validated F1F2 stream; never reinterpret FFF2 packets.
@@ -275,7 +284,7 @@ bool targetWasScannedZyd(){
     return false;
 }
 
-void connect() {
+void connect(bool passive=false) {
     ui_phase.store(UiRadioPhase::Connecting);
     if (!target[0]) {
         logf("BLE ERROR no target; use ble target <MAC> [public|random]");
@@ -298,6 +307,7 @@ void connect() {
     // Arduino 2.x does not clear GATT services in connect(); invalidate our
     // session cache so the first GATT operation does a fresh discovery.
     discovered_services = nullptr;
+    signals_only.store(passive);starting_extended=false;
     monitor_tx=nullptr;monitor_state.store(0);setting_pending=false;setting_result.store(0);
     logf("BLE CONNECT %s addr_type=%u", target, static_cast<unsigned int>(target_type));
     if (!client->connect(BLEAddress(std::string(target)), target_type)) {
@@ -314,16 +324,13 @@ void connect() {
     if(targetWasScannedZyd()){
         Request live{};live.op=Operation::Subscribe;
         strlcpy(live.first,"fff0",sizeof(live.first));strlcpy(live.second,"fff2",sizeof(live.second));
-        client->setMTU(64);
-        basicSince=millis();basicRetryUsed=false;
-        logf("BLE AIR6 requesting live FFF0/FFF2 notifications");
+        // Original 0.2.6 subscription and default MTU negotiation first.
+        logf("BLE AIR6 FFF0/FFF2 first, passive=%d",int(passive));
         subscribe(live);
         if(connected()){
-            candidate_enabled.store(true);++candidate_generation;
-            strlcpy(live.first,"f1f0",sizeof(live.first));strlcpy(live.second,"f1f2",sizeof(live.second));
-            logf("BLE AIR6 requesting F1F0/F1F2 notifications");
-            subscribe(live);
-            startMonitor();
+            monitor_generation=link_generation.load();
+            basic_started=millis();recovery.reset(basic_started);
+            starting_extended=!passive;
         }
     }
 }
@@ -493,18 +500,40 @@ bool stationaryBasic(){
 void restoreBasic(){
     restoring.store(true);
     Request rx{};strlcpy(rx.first,"fff0",sizeof(rx.first));strlcpy(rx.second,"fff2",sizeof(rx.second));
-    subscribe(rx);
-    basicRetryUsed=true;
+    // Re-arm the remote CCCD instead of accumulating local registrations.
+    auto* chr=resolve(rx);
+    if(chr&&connected()&&(chr->canNotify()||chr->canIndicate())){
+        auto* desc=chr->getDescriptor(BLEUUID(uint16_t(0x2902)));
+        if(desc){
+            uint8_t value[2]={0,0};
+            desc->writeValue(value,2,true);
+            value[0]=chr->canNotify()?1:2;
+            if(connected()&&monitor_generation==link_generation.load())desc->writeValue(value,2,true);
+        }else logf("BLE FFF2 missing CCCD; try passive reconnect");
+    }else if(connected())subscribe(rx);
+    recovery.renewed(millis());
     restoring.store(false);
+}
+void openExtended(){
+    starting_extended=false;
+    candidate_enabled.store(true);++candidate_generation;
+    Request rx{};strlcpy(rx.first,"f1f0",sizeof(rx.first));strlcpy(rx.second,"f1f2",sizeof(rx.second));
+    logf("BLE AIR6 adding F1F2 after A0=%lu A1=%lu",(unsigned long)framesA0.load(),(unsigned long)framesA1.load());
+    subscribe(rx);startMonitor();
 }
 void checkBasic(){
     air6_rx::Sample a{};
     if(air6_snapshot)xQueuePeek(air6_snapshot,&a,0);
     uint32_t now=millis();
-    if(air6_rx::fresh(a,true,monitor_generation,now)){
-        basicSince=now;basicRetryUsed=false;
-    }else if(!basicRetryUsed&&uint32_t(now-basicSince)>=2500&&!setting_pending){
-        logf("BLE A0 missing, renewing FFF2 subscription once");
+    bool valid=air6_rx::fresh(a,true,monitor_generation,now);
+    if(starting_extended){
+        if(air6_channels::Recovery::startExtended(now-basic_started,valid)){
+            openExtended();recovery.reset(millis());
+        }
+        return;
+    }
+    if(recovery.due(now,valid,setting_pending||ui_pending.load())){
+        logf("BLE A0 missing, renewing FFF2. A0=%lu A1=%lu",(unsigned long)framesA0.load(),(unsigned long)framesA1.load());
         restoreBasic();
     }
 }
@@ -512,8 +541,8 @@ void monitorTick(){
     if(!connected()||monitor_generation!=link_generation.load()){
         monitor_tx=nullptr;setting_pending=false;return;
     }
-    if(!candidate_enabled.load())return;
     checkBasic();
+    if(!candidate_enabled.load()||signals_only.load())return;
     if(!monitor_tx||!connected()||monitor_generation!=link_generation.load())return;
     uint32_t now=millis();
     air6_f1f2::Sample l{},c{};
@@ -556,9 +585,9 @@ void submitSetting(const Request& req){
     if(air6_snapshot)xQueuePeek(air6_snapshot,&a,0);
     const bool full=readMonitor(l,c);
     const auto now=millis();
-    const bool parked=air6_rx::fresh(a,link_up.load(),monitor_generation,now)?
-        !a.motion_raw&&!a.display_speed:
-        air6_settings::ordinary(field)&&air6_settings::parkedF1(l,c,monitor_generation,now);
+    const bool basic=air6_rx::fresh(a,link_up.load(),monitor_generation,now);
+    const bool moving=a.valid&&a.generation==monitor_generation&&(a.motion_raw||a.display_speed);
+    const bool parked=air6_settings::parkedFor(field,basic,moving,l,c,monitor_generation,now);
     if(!monitor_tx||!full||!parked||monitor_state.load()!=2||req.session!=monitor_generation||
        l.frame.mode!=req.source_mode||
        !air6_settings::encode(l,c,monitor_generation,now,field,req.value,cmd,req.lamp_choice)){
@@ -576,14 +605,21 @@ void runWorker(void*) {
         if (xQueueReceive(requests, &req, pdMS_TO_TICKS(50)) != pdTRUE) {monitorTick();continue;}
         switch (req.op) {
         case Operation::Scan: scan(); break;
+        case Operation::Signals:{
+            if(!connected()||!targetWasScannedZyd()||setting_pending||req.session!=link_generation.load())break;
+            const bool passive=!signals_only.load();
+            client->disconnect();
+            for(unsigned i=0;i<60&&link_up.load();i++)vTaskDelay(pdMS_TO_TICKS(50));
+            if(!link_up.load()&&!connected())connect(passive);
+            break;
+        }
         case Operation::MonitorRetry:{
             if(!connected()||!targetWasScannedZyd()||setting_pending)break;
             restoreBasic();
+            if(signals_only.load()||!connected())break;
             air6_f1f2::Sample retryLive{},retryConfig{};
-            if(stationaryBasic()&&(monitor_state.load()!=2||!readMonitor(retryLive,retryConfig))){
-                candidate_enabled.store(true);++candidate_generation;
-                Request rx{};strlcpy(rx.first,"f1f0",sizeof(rx.first));strlcpy(rx.second,"f1f2",sizeof(rx.second));
-                subscribe(rx);startMonitor();
+            if(monitor_state.load()!=2||!readMonitor(retryLive,retryConfig)){
+                openExtended();
             }
             break;
         }
@@ -620,6 +656,7 @@ void runWorker(void*) {
             break;
         case Operation::Status:
             logHeap("BLE_status");
+            logf("BLE streams A0=%lu A1=%lu passive=%d",(unsigned long)framesA0.load(),(unsigned long)framesA1.load(),int(signals_only.load()));
             { auto live=pure_ble_telemetry();
               logf("BLE AIR6 valid_mask=0x%04X mode=%d left=%d right=%d light=%d (values only valid with corresponding mask bits)",unsigned(live.valid_mask),live.mode,live.left,live.right,live.headlight);
               int16_t raw=0;if(pure_ble_motion_raw(raw))logf("BLE AIR6 motion_raw=%d (uncalibrated) speed_test=%d",int(raw),(live.valid_mask&T_SPEED)?int(live.speed_kmh):-1); }
@@ -795,23 +832,24 @@ UiBleSnapshot pure_ble_ui_snapshot(){
     if(f1_live)xQueuePeek(f1_live,&l,0);
     if(f1_config)xQueuePeek(f1_config,&c,0);
     out.session=g;
-    out.restoring=restoring.load();
+    out.restoring=restoring.load();out.signals_only=signals_only.load();
     const auto stamp=millis();
     out.basic=air6_rx::fresh(a,out.connected,g,stamp);
     out.live=out.connected&&candidate_enabled.load()&&air6_f1f2::fresh(l,g,stamp);
     out.config=out.connected&&candidate_enabled.load()&&air6_f1f2::fresh(c,g,stamp);
     out.lamp_hint=out.live?l.lamp_hint:0;
+    const bool moving=a.valid&&a.generation==g&&(a.motion_raw||a.display_speed);
     if(out.setting_result==1)out.block=WriteBlock::Pending;
     else if(!out.live)out.block=WriteBlock::Live;
     else if(!out.config)out.block=WriteBlock::Config;
-    else if((out.basic&&(a.motion_raw||a.display_speed))||l.frame.speed_word_a||l.frame.speed_word_b)out.block=WriteBlock::Motion;
-    else if(!out.basic&&!air6_settings::parkedF1(l,c,g,stamp))out.block=WriteBlock::Basic;
+    else if(moving||l.frame.speed_word_a||l.frame.speed_word_b)out.block=WriteBlock::Motion;
+    else if(!air6_settings::parkedFor(air6_settings::Field::Units,out.basic,moving,l,c,g,stamp))out.block=WriteBlock::Basic;
     else if(out.monitor_state!=2||out.restoring||g!=link_generation.load())out.block=WriteBlock::Monitor;
     else if(!air6_settings::modeMatches(l.frame))out.block=WriteBlock::Conflict;
     else{
         out.control_ready=true;
-        if(!out.basic)out.block=WriteBlock::Basic;
-        else if(!l.frame.mode)out.block=WriteBlock::Mode;
+        if(!l.frame.mode)out.block=WriteBlock::Mode;
+        else if(!air6_settings::parkedFor(air6_settings::Field::BootMode,out.basic,moving,l,c,g,stamp))out.block=WriteBlock::Basic;
         else{
             out.advanced_ready=air6_settings::advanced_profile(c.frame,l.frame.control_word);
             if(!out.advanced_ready)out.block=l.frame.control_word&0x40?WriteBlock::Metric:WriteBlock::Profile;
@@ -825,6 +863,7 @@ bool pure_ble_ui_request(const UiNetAction& action){
     switch(action.kind){
       case UiNetKind::BleScan:req.op=Operation::Scan;break;
       case UiNetKind::BleDisconnect:req.op=Operation::Disconnect;break;
+      case UiNetKind::BleSignals:req.op=Operation::Signals;req.session=action.session;break;
       case UiNetKind::BleMonitorRetry:req.op=Operation::MonitorRetry;break;
       case UiNetKind::VehicleSetting:req.op=Operation::Setting;req.field=action.setting_field;req.value=action.setting_value;
         req.session=action.session;req.source_mode=action.source_mode;req.lamp_choice=action.lamp_choice;break;

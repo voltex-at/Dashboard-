@@ -9,7 +9,7 @@ enum class UiRadioPhase : uint8_t { Idle, Scanning, Connecting, Ready, Error };
 struct UiBleEntry { char name[49]; char address[18]; uint8_t address_type; int16_t rssi; };
 enum class WriteBlock : uint8_t { None, Basic, Live, Config, Motion, Mode, Conflict, Monitor, Pending, Metric, Profile };
 struct UiBleSnapshot {
-  WriteBlock block; uint8_t lamp_hint; bool basic,live,config; bool restoring;
+  WriteBlock block; uint8_t lamp_hint; bool basic,live,config; bool restoring,signals_only;
   char saved_addr[18]; uint8_t saved_type; uint32_t session;
   UiRadioPhase phase; bool connected; bool lost,saved,reconnect; uint8_t count; uint8_t monitor_state, setting_result; bool control_ready,advanced_ready; UiBleEntry devices[UI_NETWORK_MAX];
 };
@@ -21,7 +21,7 @@ struct UiWifiSnapshot {
   uint8_t ota_state, ota_progress;
   char ota_message[120], ota_version[24];
 };
-enum class UiNetKind : uint8_t { None, BleScan, BleConnect, BleDisconnect, WifiScan, WifiConnect, WifiDisconnect, OtaCheck, OtaInstall, OtaReboot, NfcOn, NfcOff, NfcEnroll, BleMonitorRetry, VehicleSetting, NfcCancel,NfcDelete,BleAuto,BleForget };
+enum class UiNetKind : uint8_t { None, BleScan, BleConnect, BleDisconnect, WifiScan, WifiConnect, WifiDisconnect, OtaCheck, OtaInstall, OtaReboot, NfcOn, NfcOff, NfcEnroll, BleMonitorRetry, VehicleSetting, NfcCancel,NfcDelete,BleAuto,BleForget,BleSignals };
 struct UiNetAction { UiNetKind kind; char address[18]; uint8_t address_type; uint8_t setting_field, setting_value, lamp_choice, source_mode; uint32_t session; char ssid[33], password[64]; };
 inline bool ota_radio_allowed(bool demo,bool bleConnected,bool bleBusy){return !demo&&!bleConnected&&!bleBusy;}
 inline bool ui_wifi_credentials_valid(const char* ssid,const char* password){

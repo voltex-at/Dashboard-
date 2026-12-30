@@ -21,19 +21,29 @@ inline bool advanced_profile(const zyd_candidate::Frame& c,uint16_t word){
     return true;
 }
 inline bool ordinary(Field field){
-    return field==Field::Light||field==Field::Cruise||field==Field::Mode;
+    return field==Field::Light||field==Field::Cruise||field==Field::Mode||field==Field::Units;
 }
 inline bool modeMatches(const zyd_candidate::Frame& f){
     const auto gear=f.control_word&3;
     return f.mode<=2&&(gear==f.mode||(f.mode==0&&gear==3));
 }
 // A0 is a veto whenever present. A continuous F1 standstill is sufficient
-// only for the three standard controls on the observed Air6 profile.
+// for ordinary controls on the observed Air6 profile.
 inline bool parkedF1(const air6_f1f2::Sample& l,const air6_f1f2::Sample& c,uint32_t g,uint32_t now){
     return air6_f1f2::fresh(l,g,now)&&air6_f1f2::fresh(c,g,now)&&
         l.frame.type==zyd_candidate::Frame::Type::Live&&l.parked&&
         uint32_t(now-l.stamp)<=650&&!l.frame.speed_word_a&&!l.frame.speed_word_b&&
         advanced_profile(c.frame,0);
+}
+// Shared by the screen and BLE worker. A stale nonzero A0 never
+// authorizes the fallback. Require fresh data from both F1 subtypes.
+inline bool parkedFor(Field field,bool basic,bool basicMoving,
+                      const air6_f1f2::Sample& l,const air6_f1f2::Sample& c,uint32_t g,uint32_t now){
+    if(basicMoving||l.frame.speed_word_a||l.frame.speed_word_b)return false;
+    if(!air6_f1f2::fresh(l,g,now)||!air6_f1f2::fresh(c,g,now))return false;
+    if(basic)return true;
+    if(!parkedF1(l,c,g,now))return false;
+    return ordinary(field)||(l.stable_stop&&uint32_t(now-c.stamp)<=650);
 }
 inline bool encode(const air6_f1f2::Sample& live,const air6_f1f2::Sample& config,
                    uint32_t generation,uint32_t now,Field field,uint8_t value,Command& out,uint8_t lampChoice=0){

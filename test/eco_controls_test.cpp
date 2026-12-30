@@ -1,4 +1,5 @@
 #include "air6_settings.h"
+#include "air6_channels.h"
 #include <initializer_list>
 #include <cassert>
 #include <cstdio>
@@ -50,7 +51,8 @@ static void combinations(){
     l.frame.mode=0;l.frame.control_word=0x0c04;
     assert(!encode(l,c,7,150,Field::Cruise,1,cmd));
     assert(!encode(l,c,7,150,Field::Mode,2,cmd));
-    for(auto f:{Field::Units,Field::BootMode,Field::Limit1,Field::Limit2,Field::Limit3})
+    assert(!encode(l,c,7,150,Field::Units,1,cmd));
+    for(auto f:{Field::BootMode,Field::Limit1,Field::Limit2,Field::Limit3})
         assert(!encode(l,c,7,150,f,1,cmd,1));
     for(int m=0;m<3;m++){
         l.frame.mode=m;l.frame.control_word=0x0C00|m;
@@ -117,7 +119,42 @@ static void replay(const char* path){
     printf("Replay: %u frames, %u matching app writes, %u fresh replies, %u flashing samples\n",frames,writes,replies,pulses);
     assert(writes==replies&&pulses>0);
 }
+static void checks043(){
+    using air6_channels::Recovery;
+    Recovery r;r.reset(0xffffff00u);
+    assert(!r.due(2243,false,false)&&r.due(2244,false,false));
+    r.renewed(2244);
+    assert(!r.due(7243,false,false)&&!r.due(7244,false,true)&&r.due(7244,false,false));
+    assert(!r.due(8000,true,false)&&r.due(10500,false,false));
+    assert(!Recovery::startExtended(399,true)&&Recovery::startExtended(400,true));
+    assert(!Recovery::startExtended(1799,false)&&Recovery::startExtended(1800,false));
+    auto l=sample(Type::Live),c=sample(Type::Configuration);
+    c.frame.config_flags=0x100;c.frame.cruise_limit=3;
+    c.frame.mode_limits[0]=6;c.frame.mode_limits[1]=15;c.frame.mode_limits[2]=25;
+    History h;Command cmd{};
+    for(int i=0;i<=25;++i){
+        c.stamp=l.stamp=100+i*100;h.observe(l);
+        for(Field f:{Field::Units,Field::BootMode,Field::Limit1,Field::Limit2,Field::Limit3}){
+            assert(parkedFor(f,false,false,l,c,7,l.stamp)==(i>=(f==Field::Units?10:25)));
+            assert(!parkedFor(f,true,true,l,c,7,l.stamp));
+            assert(!parkedFor(f,false,true,l,c,7,l.stamp));
+            assert(!parkedFor(f,false,false,l,c,8,l.stamp));
+            assert(!parkedFor(f,false,false,l,c,7,l.stamp+651));
+        }
+    }
+    for(int mode=0;mode<3;++mode)for(int units=0;units<2;++units)for(int lamp=0;lamp<2;++lamp){
+        l.frame.mode=mode;l.frame.control_word=0xc00|mode|((1-units)<<6)|(lamp<<2);
+        assert(encode(l,c,7,2600,Field::Units,units,cmd,1+lamp));
+        assert(cmd.bytes[3]==(128|mode|(units<<6)|(lamp<<2)));
+        auto k=c,v=l;k.stamp=v.stamp=2700;v.frame.control_word^=64;
+        assert(confirmed(cmd,v,k,7,2600,2700,Field::Units));
+    }
+    l.frame.speed_word_a=1;l.stamp=2700;h.observe(l);
+    assert(!parkedFor(Field::BootMode,false,false,l,c,7,2700));
+    puts("PASS: FFF2 recovery, units in each mode, stationary fallback, motion and stale vetoes");
+}
 int main(int argc,char** argv){
+    checks043();
     combinations();history();
     for(int i=1;i<argc;++i)replay(argv[i]);
 }

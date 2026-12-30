@@ -21,7 +21,7 @@ static constexpr char RELEASE_PUBLIC_KEY_PEM[]="";
 #include "release_version.h"
 #endif
 #ifndef DASHBOARD_VERSION
-#define DASHBOARD_VERSION "0.4.2"
+#define DASHBOARD_VERSION "0.4.3"
 #endif
 constexpr const char* BOARD_ID="waveshare_s3_lcd35_v2";
 Preferences prefs;
@@ -168,7 +168,7 @@ void rememberTick(UiBleSnapshot& b){
 }
 void networkAction(const UiNetAction& a){
   switch(a.kind){
-    case UiNetKind::BleMonitorRetry:case UiNetKind::VehicleSetting:
+    case UiNetKind::BleSignals:case UiNetKind::BleMonitorRetry:case UiNetKind::VehicleSetting:
       if(demo||wifiActive()||!pure_ble_ui_request(a))Serial.println("BLE request blocked or busy");
       break;
     case UiNetKind::BleScan:case UiNetKind::BleConnect:case UiNetKind::BleDisconnect:
