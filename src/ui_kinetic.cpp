@@ -332,7 +332,7 @@ void icon_state(IconKind kind,int state) {
 }
 struct Ui {
     lv_obj_t* root=nullptr; lv_obj_t* background=nullptr;
-    lv_obj_t* clock=nullptr; lv_obj_t* cruise=nullptr; lv_obj_t* mode=nullptr; lv_obj_t* speed=nullptr; lv_obj_t* speed_unit=nullptr;
+    lv_obj_t* clock=nullptr; lv_obj_t* scale_max=nullptr; lv_obj_t* cruise=nullptr; lv_obj_t* mode=nullptr; lv_obj_t* speed=nullptr; lv_obj_t* speed_unit=nullptr;
     lv_obj_t* battery=nullptr; lv_obj_t* battery_label=nullptr; lv_obj_t* power=nullptr;
     lv_obj_t* volts=nullptr; lv_obj_t* amps=nullptr; lv_obj_t* range=nullptr;
     lv_obj_t* trip=nullptr; lv_obj_t* odo=nullptr; lv_obj_t* avg=nullptr; lv_obj_t* temp=nullptr;
@@ -767,7 +767,7 @@ void ui_init() {
         u.power=label(u.root,325,101,135,F28,UNAVAILABLE,"-- W",LV_TEXT_ALIGN_RIGHT);
         create_gauge(speedGauge,2,u.root,160,91,160,10);
         label(u.root,153,102,19,F12,UNAVAILABLE,"0");
-        label(u.root,302,102,25,F12,UNAVAILABLE,"40",LV_TEXT_ALIGN_RIGHT);
+        u.scale_max=label(u.root,302,102,25,F12,UNAVAILABLE,"40",LV_TEXT_ALIGN_RIGHT);
         label(u.root,165,113,150,F12,MUTED,speed,LV_TEXT_ALIGN_CENTER);
         u.speed=label(u.root,160,124,160,&dash_speed_84,UNAVAILABLE,"--",LV_TEXT_ALIGN_CENTER);
         u.speed_unit=label(u.root,167,210,146,F16,MUTED,"km/h",LV_TEXT_ALIGN_CENTER);
@@ -809,10 +809,11 @@ void ui_update(const Telemetry& t) {
     if(!can_network&&net){close_net();memset(&nextNet,0,sizeof(nextNet));}
     if(netPage==NetPage::Menu)refresh_vehicle();
     if(netPage==NetPage::VehicleInfo)refresh_configuration();
+    const bool imperial=(t.valid_mask&T_UNITS)&&t.imperial&&!demo_enabled;
     if(netPage==NetPage::Details){
         const float values[]={t.battery_pct,t.voltage_v,t.current_a,t.power_w,t.temp_c,t.motor_temp_c,t.trip_km,t.odo_km,t.speed_kmh};
         const TelemetryBit bits[]={T_BATTERY,T_VOLTAGE,T_CURRENT,T_POWER,T_TEMP,T_MOTOR_TEMP,T_TRIP,T_ODO,T_SPEED};
-        const char* formats[]={"%.0f%%","%.1f V","%.1f A","%.1f W","%.0f °C","%.0f °C","%.1f km","%.1f km","%.0f km/h"};
+        const char* formats[]={"%.0f%%","%.1f V","%.1f A","%.1f W","%.0f °C","%.0f °C",imperial?"%.1f mi":"%.1f km",imperial?"%.1f mi":"%.1f km",imperial?"%.0f mph":"%.0f km/h"};
         for(unsigned i=0;i<9;i++){
           char value[35]="--";const bool valid=(t.valid_mask&bits[i])!=0;
           const bool provisional=!demo_enabled&&((i==0&&t.battery_provisional)||(i==1&&t.voltage_provisional)||(i==8&&t.speed_provisional));
@@ -826,7 +827,8 @@ void ui_update(const Telemetry& t) {
     const lv_font_t* speedFont=(!apex()&&speed&&t.speed_kmh>=99.5f)?F48:&dash_speed_84;
     if(lv_obj_get_style_text_font(u.speed,0)!=speedFont)lv_obj_set_style_text_font(u.speed,speedFont,0);
     number(u.speed,t.speed_kmh,speed,"%.0f");
-    set_label(u.speed_unit,speed&&t.speed_provisional&&!demo_enabled?"km/h*":"km/h",speed&&t.speed_provisional&&!demo_enabled?0xF6AF6D:MUTED);
+    set_label(u.speed_unit,speed&&t.speed_provisional&&!demo_enabled?(imperial?"mph*":"km/h*"):(imperial?"mph":"km/h"),speed&&t.speed_provisional&&!demo_enabled?0xF6AF6D:MUTED);
+    if(u.scale_max)set_label(u.scale_max,imperial?"25":"40",UNAVAILABLE);
     number(u.battery,t.battery_pct,battery,"%.0f%%","--%");
     const bool batteryTest=battery&&t.battery_provisional&&!demo_enabled;
     set_label(u.battery_label,batteryTest?tr("BATTERY*","AKKU*","AKUM.*"):tr("BATTERY","AKKU","AKUMULATOR"),batteryTest?0xF6AF6D:MUTED);
@@ -835,10 +837,10 @@ void ui_update(const Telemetry& t) {
     number(u.power,t.power_w,power,"%.0f W","-- W");
     number(u.volts,t.voltage_v,available(t,T_VOLTAGE,t.voltage_v),"%.1f V","-- V");
     number(u.amps,t.current_a,available(t,T_CURRENT,t.current_a),"%.1f A","-- A");
-    number(u.range,t.range_km,available(t,T_RANGE,t.range_km),"%.0f km","-- km");
-    number(u.trip,t.trip_km,available(t,T_TRIP,t.trip_km),"%.1f km","-- km");
-    number(u.odo,t.odo_km,available(t,T_ODO,t.odo_km),"%.1f km","-- km");
-    number(u.avg,t.avg_kmh,available(t,T_AVG,t.avg_kmh),"%.1f km/h","-- km/h");
+    number(u.range,t.range_km,available(t,T_RANGE,t.range_km),imperial?"%.0f mi":"%.0f km",imperial?"-- mi":"-- km");
+    number(u.trip,t.trip_km,available(t,T_TRIP,t.trip_km),imperial?"%.1f mi":"%.1f km",imperial?"-- mi":"-- km");
+    number(u.odo,t.odo_km,available(t,T_ODO,t.odo_km),imperial?"%.1f mi":"%.1f km",imperial?"-- mi":"-- km");
+    number(u.avg,t.avg_kmh,available(t,T_AVG,t.avg_kmh),imperial?"%.1f mph":"%.1f km/h",imperial?"-- mph":"-- km/h");
     number(u.temp,t.temp_c,temp,"%.0f\xC2\xB0" "C","--\xC2\xB0" "C");
     if(demo_enabled) set_label(u.mode,"DEMO",0xF6AF6D);
     else if(!t.connected) set_label(u.mode,"OFFLINE",UNAVAILABLE);
@@ -848,7 +850,7 @@ void ui_update(const Telemetry& t) {
         const char* modes[]={"ECO",tr("NORMAL","NORMAL","NORMALNY"),"SPORT"};
         set_label(u.mode,modes[t.mode]);
     }
-    update_gauge(speedGauge,speed?t.speed_kmh/40.0f:0,20);
+    update_gauge(speedGauge,speed?t.speed_kmh/(imperial?25.0f:40.0f):0,20);
     update_gauge(batteryGauge,battery?t.battery_pct/100.0f:0,10);
     // 1.2 kW is a fixed visual scale based on the stated peak rating, not a claim about the controller limit.
     update_gauge(motorGauge,power?fabsf(t.power_w)/1200.0f:0,10);

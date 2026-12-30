@@ -123,6 +123,8 @@ int main(int argc,char**argv){
     assert(has_label(lv_screen_active(),"Change confirmed by scooter"));
     click(d,125,66);ui_update(t);frame(d);save(out+"/details-live.ppm");
     assert(has_label(lv_screen_active(),"51.1 V")&&has_label(lv_screen_active(),"12.7 km")&&has_label(lv_screen_active(),"14 °C"));
+    t.imperial=true;t.odo_km=7.8f;ui_update(t);frame(d);assert(has_label(lv_screen_active(),"7.8 mi"));save(out+"/details-imperial.ppm");
+    t.imperial=false;t.odo_km=12.7f;ui_update(t);frame(d);
     click(d,355,66);ui_set_nfc({2,1,false});frame(d);save(out+"/nfc-ready.ppm");click(d,443,25);
     // BLE scan and explicit selection, OTA with Wi-Fi used only for updates.
     ui_update(Telemetry{});frame(d);b=UiBleSnapshot{};ui_set_networks(b,w);click(d,324,18);click(d,280,66);save(out+"/ble-idle.ppm");

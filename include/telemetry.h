@@ -9,6 +9,9 @@ enum TelemetryBit : uint32_t {
   T_RIGHT=1u<<12,T_HEADLIGHT=1u<<13,T_CRUISE=1u<<14,T_MOTOR_TEMP=1u<<15,T_UNITS=1u<<16
 };
 constexpr uint32_t T_ALL=(1u<<17)-1;
+// Distance/speed fields retain the device's displayed unit when T_UNITS
+// is valid; callers must label them using imperial. No distance calculation
+// from provisional speed is performed.
 struct Telemetry {
   float speed_kmh=0,battery_pct=0,voltage_v=0,current_a=0,power_w=0,range_km=0;
   float trip_km=0,odo_km=0,avg_kmh=0,temp_c=0,motor_temp_c=0;
