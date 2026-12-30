@@ -10,14 +10,14 @@ inline uint8_t state_byte(uint16_t word){
     return uint8_t((word&3)|((word&0x0004)?4:0)|((word&0x8000)?8:0)|
         ((word&0x0200)?16:0)|((word&0x0020)?32:0)|((word&0x0040)?64:0)|((word&0x0800)?128:0));
 }
-// Only the owner's captured Air6 factory profile is eligible for the
-// experimental advanced editor. Values above these observed ceilings, unknown
-// configuration variants, and imperial mode are not validated.
-inline uint8_t factory_ceiling(unsigned index){return index==0?6:index==1?15:index==2?25:0;}
+// Factory values are not protocol maxima. Each setting occupies one unsigned
+// byte; zero has unknown meaning. No validated physical maximum is implied.
+constexpr unsigned limit_byte_max=255;
+inline bool valid_limit_value(unsigned value){return value>=1&&value<=limit_byte_max;}
 inline bool advanced_profile(const zyd_candidate::Frame& c,uint16_t word){
     if(c.type!=zyd_candidate::Frame::Type::Configuration||c.config_flags!=0x0100||
        c.cruise_limit!=3||(word&0x0040))return false;
-    for(unsigned i=0;i<3;i++)if(!c.mode_limits[i]||c.mode_limits[i]>factory_ceiling(i))return false;
+    for(unsigned i=0;i<3;i++)if(!valid_limit_value(c.mode_limits[i]))return false;
     return true;
 }
 inline bool encode(const air6_f1f2::Sample& live,const air6_f1f2::Sample& config,
@@ -41,7 +41,7 @@ inline bool encode(const air6_f1f2::Sample& live,const air6_f1f2::Sample& config
         case Field::BootMode:mask=32;break;
         case Field::Limit1:case Field::Limit2:case Field::Limit3:
             limit_index=int(uint8_t(field)-uint8_t(Field::Limit1));
-            if(!value||value>factory_ceiling(unsigned(limit_index)))return false;
+            if(!valid_limit_value(value))return false;
             break;
         case Field::Mode:if(value>2)return false;mask=3;bits=value==0?3:value;break;
         default:return false;

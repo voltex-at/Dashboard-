@@ -32,7 +32,7 @@ int main(){
     assert(cmd.bytes[3]==(state_byte(0x8E65)&~16));
 
     // Advanced writes preserve the complete captured configuration except
-    // the selected byte or start flag. Never accept arbitrary above-factory limits.
+    // the selected byte or start flag. Treat factory values as data, not maxima.
     l.frame.control_word=0x0C01;c.frame.config_flags=0x0100;
     assert(encode(l,c,7,250,Field::Limit3,20,cmd));
     assert(cmd.bytes[3]==0x81&&cmd.bytes[4]==3&&cmd.bytes[5]==6&&cmd.bytes[6]==15&&cmd.bytes[7]==20);
@@ -45,8 +45,14 @@ int main(){
     assert(!confirmed(cmd,l,c,7,250,270,Field::Limit3));
     assert(!encode(l,c,7,270,Field::Limit3,25,cmd));
     c.frame.config_flags=0x0100;
-    assert(!encode(l,c,7,270,Field::Limit3,26,cmd));
-    assert(!encode(l,c,7,270,Field::Limit1,7,cmd));
+    assert(encode(l,c,7,270,Field::Limit3,30,cmd)&&cmd.bytes[7]==30);
+    assert(encode(l,c,7,270,Field::Limit1,7,cmd)&&cmd.bytes[5]==7&&cmd.bytes[7]==20);
+    assert(encode(l,c,7,270,Field::Limit3,255,cmd)&&cmd.bytes[7]==255);
+    assert(!valid_limit_value(256)&&!valid_limit_value(0));
+    c.frame.mode_limits[2]=30;
+    assert(advanced_profile(c.frame,l.frame.control_word));
+    assert(encode(l,c,7,270,Field::Limit3,25,cmd)&&cmd.bytes[7]==25);
+    c.frame.mode_limits[2]=20;
     assert(!encode(l,c,7,270,Field::Limit2,0,cmd));
     assert(encode(l,c,7,270,Field::BootMode,1,cmd));
     assert(cmd.bytes[3]==0xA1&&cmd.bytes[4]==3&&cmd.bytes[5]==6&&cmd.bytes[6]==15&&cmd.bytes[7]==20);
