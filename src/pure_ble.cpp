@@ -624,7 +624,7 @@ void help() {
     Serial.println("  ble gatt | ble readall | ble read <service> <char> | ble subscribe <service> <char>");
     Serial.println("  ble decode on|off (F1F2 extended telemetry)");
     Serial.println("  ble disconnect | ble clear | ble status | ble help");
-    Serial.println("BLE monitor and guarded factory settings on the selected device; no generic write or bypass.");
+    Serial.println("BLE monitor and guarded factory settings on the selected device; advanced writes bounded to captured factory profile.");
 }
 
 bool enqueue(const Request& req) {
@@ -748,6 +748,7 @@ UiBleSnapshot pure_ble_ui_snapshot(){
         f1_live&&f1_config&&air6_snapshot&&xQueuePeek(f1_live,&l,0)==pdTRUE&&xQueuePeek(f1_config,&c,0)==pdTRUE&&
         xQueuePeek(air6_snapshot,&a,0)==pdTRUE&&air6_rx::fresh(a,true,g,now)&&!a.motion_raw&&!a.display_speed&&
         air6_settings::encode(l,c,g,now,air6_settings::Field::Light,0,dummy);
+    out.advanced_ready=out.control_ready&&air6_settings::advanced_profile(c.frame,l.frame.control_word);
     if(ui_pending.load()&&out.phase!=UiRadioPhase::Scanning&&out.phase!=UiRadioPhase::Connecting)out.phase=UiRadioPhase::Connecting;
     return out;
 }

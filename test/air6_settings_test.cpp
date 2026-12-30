@@ -30,4 +30,30 @@ int main(){
     assert(!encode(l,c,7,250,static_cast<Field>(99),0,cmd));
     l.frame.control_word=0x8E65;assert(encode(l,c,7,250,Field::Cruise,0,cmd));
     assert(cmd.bytes[3]==(state_byte(0x8E65)&~16));
+
+    // Advanced writes preserve the complete captured configuration except
+    // the selected byte or start flag. Never accept arbitrary above-factory limits.
+    l.frame.control_word=0x0C01;c.frame.config_flags=0x0100;
+    assert(encode(l,c,7,250,Field::Limit3,20,cmd));
+    assert(cmd.bytes[3]==0x81&&cmd.bytes[4]==3&&cmd.bytes[5]==6&&cmd.bytes[6]==15&&cmd.bytes[7]==20);
+    assert(zyd_candidate::checksum(cmd.bytes,8)==uint16_t(cmd.bytes[8]|(uint16_t(cmd.bytes[9])<<8)));
+    assert(!confirmed(cmd,l,c,7,250,260,Field::Limit3));
+    l.stamp=c.stamp=260;c.frame.mode_limits[2]=20;
+    assert(confirmed(cmd,l,c,7,250,270,Field::Limit3));
+    c.frame.mode_limits[1]=14;assert(!confirmed(cmd,l,c,7,250,270,Field::Limit3));
+    c.frame.mode_limits[1]=15;c.frame.config_flags=0x0200;
+    assert(!confirmed(cmd,l,c,7,250,270,Field::Limit3));
+    assert(!encode(l,c,7,270,Field::Limit3,25,cmd));
+    c.frame.config_flags=0x0100;
+    assert(!encode(l,c,7,270,Field::Limit3,26,cmd));
+    assert(!encode(l,c,7,270,Field::Limit1,7,cmd));
+    assert(!encode(l,c,7,270,Field::Limit2,0,cmd));
+    assert(encode(l,c,7,270,Field::BootMode,1,cmd));
+    assert(cmd.bytes[3]==0xA1&&cmd.bytes[4]==3&&cmd.bytes[5]==6&&cmd.bytes[6]==15&&cmd.bytes[7]==20);
+    l.frame.control_word|=0x20;l.stamp=c.stamp=280;
+    assert(confirmed(cmd,l,c,7,270,290,Field::BootMode));
+    l.frame.control_word|=0x40;
+    assert(!encode(l,c,7,290,Field::Limit3,25,cmd));
+    l.frame.control_word&=~0x40;l.frame.speed_word_b=1;
+    assert(!encode(l,c,7,290,Field::Limit3,25,cmd));
 }
