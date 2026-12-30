@@ -546,7 +546,7 @@ void render_net(){
       else if(bleState.setting_result==1)status=tr("Waiting for scooter confirmation","Warte auf Bestätigung","Oczekiwanie na potwierdzenie");
       else if(bleState.setting_result==2){status=tr("Change confirmed by scooter","Änderung bestätigt","Zmiana potwierdzona");statusColor=GREEN;}
       else if(bleState.setting_result==3||bleState.setting_result==4){status=tr("Not confirmed. No automatic retry.","Nicht bestätigt. Keine Wiederholung.","Brak potwierdzenia. Bez ponawiania.");statusColor=0xF6AF6D;}
-      else if(bleState.control_ready){status=tr("Parked • controls ready","Stillstand • Steuerung bereit","Postój • sterowanie gotowe");statusColor=GREEN;}
+      else if(bleState.control_ready){status=tr("Parked - controls ready","Stillstand - Steuerung bereit","Postój - sterowanie gotowe");statusColor=GREEN;}
       else if(last_telemetry.connected)status=tr("Need fresh data, stationary, Normal/Sport","Live-Daten, Stillstand, Normal/Sport","Wymagane LIVE, postój, Normal/Sport");
       label(net,14,90,342,F12,statusColor,status);
       action(net,370,85,98,24,tr("Parameters","Parameter","Parametry"),net_open,reinterpret_cast<void*>(static_cast<intptr_t>(NetPage::VehicleInfo)),F12);
@@ -566,7 +566,7 @@ void render_net(){
       refresh_vehicle();return;
     }
     if(netPage==NetPage::VehicleInfo){
-      label(net,14,49,452,F12,palette.ice,tr("Controller configuration • read only","Steuergerät • nur lesen","Konfiguracja sterownika • odczyt"));
+      label(net,14,49,452,F12,palette.ice,tr("Controller configuration - read only","Steuergerät - nur lesen","Konfiguracja sterownika - odczyt"));
       const char* names[]={tr("Cruise limit byte","Tempomat-Limitwert","Limit tempomatu"),tr("Mode 1 limit byte","Modus 1 Limitwert","Limit trybu 1"),tr("Mode 2 limit byte","Modus 2 Limitwert","Limit trybu 2"),tr("Mode 3 limit byte","Modus 3 Limitwert","Limit trybu 3"),tr("Start mode flag","Startmodus-Flag","Flaga trybu startu"),tr("Lock flag","Sperr-Flag","Flaga blokady"),tr("Ambient light flag","Ambientelicht-Flag","Flaga podświetlenia")};
       for(unsigned i=0;i<7;i++){
         int y=75+int(i)*25;card_bg(12,y,456,23);

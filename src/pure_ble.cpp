@@ -502,7 +502,11 @@ void monitorTick(){
         monitor_retried=true;
         uint8_t stop[]={0xA5,0xFF,0,0,0,0,0,0x5A};
         for(unsigned i=0;i<5&&connected();i++){if(!stationaryBasic())break;monitorWrite(stop,sizeof(stop));vTaskDelay(pdMS_TO_TICKS(50));}
+        uint8_t startup_keep[]={0xA5,0x02,0xFD,0x5A};
+        for(unsigned i=0;i<3&&connected();i++){if(!stationaryBasic())break;monitorWrite(startup_keep,sizeof(startup_keep));vTaskDelay(pdMS_TO_TICKS(50));}
+        monitor_last=millis();
         logf("BLE F1 normal-monitor initialization attempted");
+        return;
     }
     if(uint32_t(now-monitor_last)>=500){
         uint8_t keep[]={0xA5,0x02,0xFD,0x5A};
@@ -528,7 +532,13 @@ void runWorker(void*) {
         if (xQueueReceive(requests, &req, pdMS_TO_TICKS(50)) != pdTRUE) {monitorTick();continue;}
         switch (req.op) {
         case Operation::Scan: scan(); break;
-        case Operation::MonitorRetry: if(stationaryBasic())startMonitor();break;
+        case Operation::MonitorRetry:
+            if(stationaryBasic()&&targetWasScannedZyd()){
+                candidate_enabled.store(true);++candidate_generation;
+                Request rx{};strlcpy(rx.first,"f1f0",sizeof(rx.first));strlcpy(rx.second,"f1f2",sizeof(rx.second));
+                subscribe(rx);startMonitor();
+            }
+            break;
         case Operation::Setting: submitSetting(req);break;
         case Operation::Target:
             if (connected()) {
