@@ -15,7 +15,7 @@ int main(){
     apply(s,stale,4,200);assert(stale.valid_mask==0);
     Telemetry disconnected{};apply(s,disconnected,3,200);assert(disconnected.valid_mask==0);
     s.frame.control_word=0x0244;s.frame.mode=0;s.frame.speed_word_a=2;
-    apply(s,stale,3,200);assert(stale.cruise_enabled&&stale.imperial&&stale.motion_detected&&!(stale.valid_mask&T_HEADLIGHT));
+    apply(s,stale,3,200);assert(stale.cruise_enabled&&stale.imperial&&stale.motion_detected&&(stale.valid_mask&T_HEADLIGHT)&&stale.headlight);
     Sample cfg{};cfg.valid=true;cfg.generation=3;cfg.stamp=100;cfg.frame.type=zyd_candidate::Frame::Type::Configuration;
     cfg.frame.cruise_limit=3;cfg.frame.mode_limits[2]=25;
     Telemetry fallback{};fallback.connected=true;s.frame.speed_word_a=3000;

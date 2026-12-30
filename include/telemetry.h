@@ -19,6 +19,7 @@ struct Telemetry {
   bool connected=false,left=false,right=false,headlight=false,cruise_enabled=false,imperial=false;
   uint32_t valid_mask=0;
   bool speed_provisional=false, motion_detected=false, battery_provisional=false, extended_live=false, voltage_provisional=false;
+  bool lamp_pulsing=false;
   bool configuration_valid=false, boot_flag=false, lock_flag=false, ambient_flag=false;
   uint8_t config_limits[4]={};
   uint16_t config_flags=0;

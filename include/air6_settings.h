@@ -20,16 +20,37 @@ inline bool advanced_profile(const zyd_candidate::Frame& c,uint16_t word){
     for(unsigned i=0;i<3;i++)if(!valid_limit_value(c.mode_limits[i]))return false;
     return true;
 }
+inline bool ordinary(Field field){
+    return field==Field::Light||field==Field::Cruise||field==Field::Mode;
+}
+inline bool modeMatches(const zyd_candidate::Frame& f){
+    const auto gear=f.control_word&3;
+    return f.mode<=2&&(gear==f.mode||(f.mode==0&&gear==3));
+}
+// A0 is a veto whenever present. A continuous F1 standstill is sufficient
+// only for the three standard controls on the observed Air6 profile.
+inline bool parkedF1(const air6_f1f2::Sample& l,const air6_f1f2::Sample& c,uint32_t g,uint32_t now){
+    return air6_f1f2::fresh(l,g,now)&&air6_f1f2::fresh(c,g,now)&&
+        l.frame.type==zyd_candidate::Frame::Type::Live&&l.parked&&
+        uint32_t(now-l.stamp)<=650&&!l.frame.speed_word_a&&!l.frame.speed_word_b&&
+        advanced_profile(c.frame,0);
+}
 inline bool encode(const air6_f1f2::Sample& live,const air6_f1f2::Sample& config,
-                   uint32_t generation,uint32_t now,Field field,uint8_t value,Command& out){
+                   uint32_t generation,uint32_t now,Field field,uint8_t value,Command& out,uint8_t lampChoice=0){
     if(!air6_f1f2::fresh(live,generation,now)||!air6_f1f2::fresh(config,generation,now)||
        live.frame.type!=zyd_candidate::Frame::Type::Live||config.frame.type!=zyd_candidate::Frame::Type::Configuration||
        live.frame.speed_word_a||live.frame.speed_word_b)return false;
-    // In Eco, the reported lamp output can pulse. Do not copy a transient
-    // output into a persistent configuration. Allow only when state is unambiguous.
-    if(live.frame.mode==0||live.frame.mode>2)return false;
+    if(!modeMatches(live.frame))return false;
     uint8_t state=state_byte(live.frame.control_word);
-    if((state&3)!=live.frame.mode)return false;
+    if(live.frame.mode==0){
+        if(!ordinary(field))return false;
+        // An ECO flash is not the requested lamp state. Use the reviewed
+        // setting, never the instantaneous output from the current frame.
+        if(field!=Field::Light){
+            if(lampChoice!=1&&lampChoice!=2)return false;
+            state=(state&~4)|(lampChoice==2?4:0);
+        }
+    }
     uint8_t mask=0,bits=0;
     int limit_index=-1;
     const auto& c=config.frame;
@@ -63,9 +84,14 @@ inline bool confirmed(const Command& command,const air6_f1f2::Sample& live,const
        live.frame.type!=zyd_candidate::Frame::Type::Live||config.frame.type!=zyd_candidate::Frame::Type::Configuration)return false;
     if(uint8_t(field)>=uint8_t(Field::BootMode)&&config.frame.config_flags!=command.config_flags)return false;
     uint8_t state=state_byte(live.frame.control_word);
-    if(field==Field::Mode&&(command.bytes[3]&3)==3&&live.frame.mode==0)state=(state&~3)|3;
-    // Eco lamp output can pulse, so only verify the mode and other stable flags.
-    const uint8_t compareMask=live.frame.mode==0?uint8_t(~4):uint8_t(255);
+    if(!modeMatches(live.frame))return false;
+    const auto gear=command.bytes[3]&3;
+    if(live.frame.mode!=(gear==3?0:gear))return false;
+    if(live.frame.mode==0){
+        state=(state&~3)|gear;
+        if(field==Field::Light&&(!live.lamp_stable||uint32_t(live.stamp-sent)<1200))return false;
+    }
+    const uint8_t compareMask=live.frame.mode==0&&field!=Field::Light?uint8_t(~4):uint8_t(255);
     if((state&compareMask)!=(command.bytes[3]&compareMask))return false;
     return config.frame.cruise_limit==command.bytes[4]&&std::memcmp(config.frame.mode_limits,command.bytes+5,3)==0;
 }

@@ -38,7 +38,8 @@ struct Request {
     char second[37];
     esp_ble_addr_type_t address_type;
     bool ui;
-    uint8_t field,value;
+    uint8_t field,value,lamp_choice,source_mode;
+    uint32_t session;
 };
 struct Log {
     char line[384];
@@ -130,6 +131,8 @@ void printCandidate(const zyd_candidate::Frame& f, void* context) {
     if(!link_up.load()||generation!=link_generation.load())return;
     air6_f1f2::Sample sample{};
     sample.frame=f;sample.generation=generation;sample.stamp=millis();sample.valid=true;
+    static air6_f1f2::History history; // BLE callback thread only
+    history.observe(sample);
     auto q=f.type==zyd_candidate::Frame::Type::Live?f1_live:f1_config;
     if(q)xQueueOverwrite(q,&sample);
     if (f.type == zyd_candidate::Frame::Type::Live) {
@@ -549,13 +552,22 @@ void submitSetting(const Request& req){
     if(setting_pending)return;
     const auto field=static_cast<air6_settings::Field>(req.field);
     air6_f1f2::Sample l{},c{};air6_settings::Command cmd{};
-    if(!monitor_tx||!stationaryBasic()||!readMonitor(l,c)||
-       !air6_settings::encode(l,c,monitor_generation,millis(),field,req.value,cmd)){
-        setting_result.store(uint8_t(air6_settings::Result::Rejected));logf("BLE setting rejected: fresh stationary, non-Eco state required");return;
+    air6_rx::Sample a{};
+    if(air6_snapshot)xQueuePeek(air6_snapshot,&a,0);
+    const bool full=readMonitor(l,c);
+    const auto now=millis();
+    const bool parked=air6_rx::fresh(a,link_up.load(),monitor_generation,now)?
+        !a.motion_raw&&!a.display_speed:
+        air6_settings::ordinary(field)&&air6_settings::parkedF1(l,c,monitor_generation,now);
+    if(!monitor_tx||!full||!parked||monitor_state.load()!=2||req.session!=monitor_generation||
+       l.frame.mode!=req.source_mode||
+       !air6_settings::encode(l,c,monitor_generation,now,field,req.value,cmd,req.lamp_choice)){
+        setting_result.store(uint8_t(air6_settings::Result::Rejected));logf("BLE setting rejected: check session, motion, mode and LIVE");return;
     }
     setting_result.store(uint8_t(air6_settings::Result::Waiting));
     setting_sent=millis();setting_field=field;setting_command=cmd;
     setting_pending=monitorWrite(cmd.bytes,sizeof(cmd.bytes));
+    logf("BLE setting field=%u value=%u write=%s",unsigned(req.field),unsigned(req.value),setting_pending?"requested":"failed");
     if(!setting_pending)setting_result.store(uint8_t(air6_settings::Result::Rejected));
 }
 void runWorker(void*) {
@@ -788,19 +800,22 @@ UiBleSnapshot pure_ble_ui_snapshot(){
     out.basic=air6_rx::fresh(a,out.connected,g,stamp);
     out.live=out.connected&&candidate_enabled.load()&&air6_f1f2::fresh(l,g,stamp);
     out.config=out.connected&&candidate_enabled.load()&&air6_f1f2::fresh(c,g,stamp);
-    air6_settings::Command dummy{};
+    out.lamp_hint=out.live?l.lamp_hint:0;
     if(out.setting_result==1)out.block=WriteBlock::Pending;
-    else if(!out.basic)out.block=WriteBlock::Basic;
     else if(!out.live)out.block=WriteBlock::Live;
     else if(!out.config)out.block=WriteBlock::Config;
-    else if(a.motion_raw||a.display_speed||l.frame.speed_word_a||l.frame.speed_word_b)out.block=WriteBlock::Motion;
-    else if(l.frame.mode==0||l.frame.mode>2)out.block=WriteBlock::Mode;
+    else if((out.basic&&(a.motion_raw||a.display_speed))||l.frame.speed_word_a||l.frame.speed_word_b)out.block=WriteBlock::Motion;
+    else if(!out.basic&&!air6_settings::parkedF1(l,c,g,stamp))out.block=WriteBlock::Basic;
     else if(out.monitor_state!=2||out.restoring||g!=link_generation.load())out.block=WriteBlock::Monitor;
-    else if(!air6_settings::encode(l,c,g,stamp,air6_settings::Field::Light,0,dummy))out.block=WriteBlock::Conflict;
+    else if(!air6_settings::modeMatches(l.frame))out.block=WriteBlock::Conflict;
     else{
         out.control_ready=true;
-        out.advanced_ready=air6_settings::advanced_profile(c.frame,l.frame.control_word);
-        if(!out.advanced_ready)out.block=l.frame.control_word&0x40?WriteBlock::Metric:WriteBlock::Profile;
+        if(!out.basic)out.block=WriteBlock::Basic;
+        else if(!l.frame.mode)out.block=WriteBlock::Mode;
+        else{
+            out.advanced_ready=air6_settings::advanced_profile(c.frame,l.frame.control_word);
+            if(!out.advanced_ready)out.block=l.frame.control_word&0x40?WriteBlock::Metric:WriteBlock::Profile;
+        }
     }
     if(ui_pending.load()&&out.phase!=UiRadioPhase::Scanning&&out.phase!=UiRadioPhase::Connecting)out.phase=UiRadioPhase::Connecting;
     return out;
@@ -811,7 +826,8 @@ bool pure_ble_ui_request(const UiNetAction& action){
       case UiNetKind::BleScan:req.op=Operation::Scan;break;
       case UiNetKind::BleDisconnect:req.op=Operation::Disconnect;break;
       case UiNetKind::BleMonitorRetry:req.op=Operation::MonitorRetry;break;
-      case UiNetKind::VehicleSetting:req.op=Operation::Setting;req.field=action.setting_field;req.value=action.setting_value;break;
+      case UiNetKind::VehicleSetting:req.op=Operation::Setting;req.field=action.setting_field;req.value=action.setting_value;
+        req.session=action.session;req.source_mode=action.source_mode;req.lamp_choice=action.lamp_choice;break;
       case UiNetKind::BleConnect:
         if(!validAddress(String(action.address))||action.address_type>3)return false;
         req.op=Operation::Pair;strlcpy(req.first,action.address,sizeof(req.first));req.address_type=static_cast<esp_ble_addr_type_t>(action.address_type);break;
