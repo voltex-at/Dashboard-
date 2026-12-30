@@ -10,6 +10,7 @@ bool pure_ble_command(const String& command);
 
 // Reports BLE link status only, not verified telemetry availability.
 bool pure_ble_connected();
+bool pure_ble_busy();
 // Validated receive-only A0 state; unavailable fields remain invalid.
 Telemetry pure_ble_telemetry();
 // Uncalibrated motion-related field, for diagnostics only.

@@ -1,5 +1,6 @@
 #include "lvgl.h"
 #include "ui_kinetic.h"
+#include "ota.h"
 #include <cassert>
 #include <cstdio>
 #include <cstring>
@@ -116,7 +117,7 @@ int main(int argc,char**argv){
     ui_set_networks(b,w);frame(d);save(out+"/ble-scan.ppm");click(d,200,137);
     assert(ui_take_net_action(a)&&a.kind==UiNetKind::BleConnect&&a.address_type==1&&strcmp(a.address,"02:01:02:03:04:05")==0);
     b.connected=true;ui_set_networks(b,w);t.valid_mask=0;ui_update(t);frame(d);click(d,350,95);assert(ui_take_net_action(a)&&a.kind==UiNetKind::BleDisconnect);
-    click(d,443,25);click(d,324,18);save(out+"/connections-confirm.ppm");click(d,230,191);click(d,230,192); // parked confirmation, then WLAN menu
+    click(d,443,25);click(d,324,18);save(out+"/connections-confirm.ppm");click(d,230,191);b.connected=false;ui_set_networks(b,w);click(d,230,143); // parked confirmation, then OTA WLAN menu
     save(out+"/wifi-idle.ppm");click(d,80,95);assert(ui_take_net_action(a)&&a.kind==UiNetKind::WifiScan);
     w.count=1;w.phase=UiRadioPhase::Ready;strcpy(w.networks[0].ssid,"Bench WiFi");w.networks[0].secured=true;w.networks[0].rssi=-44;
     ui_set_networks(b,w);frame(d);save(out+"/wifi-scan.ppm");click(d,200,137);frame(d);
@@ -124,9 +125,11 @@ int main(int argc,char**argv){
     assert(strcmp(lv_textarea_get_text(fields[0]),"Bench WiFi")==0);click(d,360,25);assert(!ui_take_net_action(a));
     lv_textarea_set_text(fields[1],"bench-test-password");frame(d);save(out+"/wifi-keyboard.ppm");click(d,360,25);
     assert(ui_take_net_action(a)&&a.kind==UiNetKind::WifiConnect&&strcmp(a.ssid,"Bench WiFi")==0&&strcmp(a.password,"bench-test-password")==0);
-    assert(!ui_take_net_action(a));w.connected=true;strcpy(w.ssid,"Bench WiFi");strcpy(w.ip,"192.168.1.23");ui_set_networks(b,w);frame(d);click(d,220,286);click(d,320,286);
-    assert(ui_take_net_action(a)&&a.kind==UiNetKind::GatewayStart);w.gateway=true;strcpy(w.token,"00000000000000000000000000000000");ui_set_networks(b,w);frame(d);save(out+"/web-access.ppm");
-    click(d,320,286);assert(ui_take_net_action(a)&&a.kind==UiNetKind::GatewayStop);
+    assert(!ui_take_net_action(a));w.connected=true;w.radio_on=true;w.ota_state=uint8_t(OtaState::Idle);strcpy(w.ssid,"Bench WiFi");strcpy(w.ip,"192.168.1.23");strcpy(w.ota_message,"Check manually while stationary.");ui_set_networks(b,w);frame(d);save(out+"/ota-connected.ppm");
+    click(d,230,210);assert(ui_take_net_action(a)&&a.kind==UiNetKind::OtaCheck);
+    w.ota_state=uint8_t(OtaState::Available);ui_set_networks(b,w);frame(d);click(d,230,210);frame(d);save(out+"/ota-confirm.ppm");
+    click(d,230,195);assert(ui_take_net_action(a)&&a.kind==UiNetKind::OtaInstall);
+    click(d,443,25);
     t.valid_mask=T_SPEED;t.speed_kmh=20;ui_update(t);frame(d);click(d,324,18);click(d,80,95);assert(!ui_take_net_action(a));
-    puts("PASS: native LVGL layouts, glyphs, settings, BLE scan/select/disconnect, guarded connectivity, Wi-Fi scan/password, gateway controls");
+    puts("PASS: native LVGL layouts, glyphs, settings, BLE scan/select/disconnect, guarded connectivity, Wi-Fi scan/password, manual OTA controls");
 }

@@ -1,18 +1,20 @@
 # Dashboardy — PURE Air6 Ultra / Kinetic R2
 
-Development firmware for the independent 480×320 secondary cockpit. **v0.2.6 DEV — locally animated turn indicators, passive FFF2 telemetry, provisional speed and SOC, verified cruise enabled setting.** It does not replace the original instrument cluster or modify scooter firmware.
+Development firmware for the independent 480×320 secondary cockpit. **v0.3.0 DEV — offline cockpit, manual OTA Wi-Fi, FFF2 + extended F1F2 receive-only telemetry and local NFC test.** It does not replace the original instrument cluster or modify scooter firmware.
 
 Target: **Waveshare ESP32-S3-Touch-LCD-3.5 rev 2.0** (not 3.5B). SPI ST7796 320×480 in landscape, FT6336 touch, 16 MB flash, 8 MB PSRAM. LVGL 9.2.2, Arduino-ESP32 2.x, PlatformIO. Kinetic PRO (blue/violet), Kinetic SPORT (ice/copper) and independent APEX (asymmetric speed/data tiles) are selectable via the settings gear.
 
-## Quick start: BLE–Wi-Fi research
-On the touchscreen open Settings → BLE / Wi-Fi (see [connectivity](docs/CONNECTIVITY.md)). Alternatively, open serial at 115200 and type `wifi ap`. Join the printed WPA2 network, open the printed private HTTP address and enter the printed session token. Scan, connect to your own scooter, discover, read and export JSON. See [gateway and NFC instructions](docs/GATEWAY.md).
+## Quick start: independent BLE dashboard
+Open Settings → BLE, scan and explicitly select your own scooter. Use the original display to verify speed. Details shows extended live telemetry if F1F2 notifications arrive; unavailable data remains dashed. Settings → NFC enables local reader/testing. The former web gateway and hotspot are excluded from the firmware. Settings → OTA Wi-Fi is only for explicit maintenance, with BLE disconnected. USB serial 115200 remains the research interface.
 
 ## What exists
-- Native LVGL cockpit with a larger speed readout; three layouts / palettes, English–Deutsch–Polski settings and NVS persistence; live state validated against the original scooter is displayed; speed is explicitly marked TEST (0–3 km/h compared only), unavailable fields are dashes, and simulated readings are explicitly marked DEMO.
-- Typed telemetry with validity bits, range checks, timeout and disconnect invalidation.
-- Direct BLE GATT diagnostic worker: explicit scan, select, connect, inspect characteristics, read and subscribe. No unknown proprietary commands or settings writes. Local token-gated BLE–Wi-Fi diagnostic panel with paginated JSON capture export. Optional PN532 NFC reader and local enrollment test (no scooter lock/unlock yet). On explicit connection to a scanned ZYD_ target, request standard FFF2 notifications. The separate F1F2 candidate decoder remains console-only. See [Air6 FFF2 evidence](docs/AIR6_FFF2.md).
-- Wi-Fi connection via local USB serial; credentials are RAM-only. Signed, HTTPS, board-specific A/B OTA infrastructure; disabled until trusted CA and signing public key are provisioned.
-- CI builds development artifacts, renders all 9 UI combinations and tests the responsive translated browser panel, not automatic stable releases. See [OTA provisioning](docs/OTA.md#021--provision-then-build-a-signed-candidate).
+- Native LVGL cockpit; three layouts / palettes, English–Deutsch–Polski settings and NVS persistence. Locally blinking indicators, provisional speed and fallback SOC are preserved. DEMO is explicitly labeled.
+- CRC-checked FFF2 and F1F2 snapshots are separate and have connection-generation checks and freshness limits. F1F2 extends SOC, voltage, current, calculated power, both temperatures, trip and odometer when available. No application-level proprietary writes or guessed initiation.
+- Optional PN532 NFC reader and local enrollment test (no scooter lock/unlock yet).
+- Normally off Wi-Fi; signed, HTTPS board-specific A/B OTA infrastructure, disabled until trusted CA and signing public key are provisioned.
+- CI builds development artifacts and renders native LVGL UI. No automatic stable releases.
+
+Read [0.3.0 DEV acceptance and limitations](docs/DEV_030.md) before installation. The older gateway/connectivity documentation describes the retired research firmware.
 
 ## Build
 Install PlatformIO, then from repository root:
@@ -33,15 +35,9 @@ See [memory diagnostics](docs/MEMORY.md). See [touch diagnostics and calibration
 - `theme pro`, `theme sport`, `theme apex`; `lang en`, `lang de`, `lang pl` — appearance and language saved to NVS. On-screen gear is available when disconnected, in DEMO, or with a confirmed near-zero speed.
 - `demo on`, `demo off` — explicit simulation test; it never starts enabled.
 - `ble scan` — list nearby BLE devices; choose only your own scooter.
-- `ble target <MAC> public` (or `random`), `ble connect`, `ble gatt`, `ble read <service> <characteristic>`, `ble subscribe <service> <characteristic>`, `ble status`, `ble disconnect`. See BLE notes for exact syntax. `ble decode on` enables clearly marked, unverified candidate parsing only if the expected service and characteristic are present.
+- `ble target <MAC> public` (or `random`), `ble connect`, `ble gatt`, `ble read <service> <characteristic>`, `ble subscribe <service> <characteristic>`, `ble status`, `ble disconnect`. See BLE notes for exact syntax. `ble decode on` enables extended F1F2 parsing on the expected characteristic.
 - `wifi set <SSID>|<password>` (local USB, not a public log), `wifi status`, `wifi forget`.
 - `ota check`, `ota status`, `ota install PARKED_POWERED`, `ota reboot PARKED_POWERED`; bench only, trust configuration needed. See OTA document.
 
-## Current limitations and milestones
-1. Physical test: LCD color/rotation, touch transform, boot stability, BLE plus Wi-Fi memory. Check the original speedometer independently.
-2. Collect GATT map and raw payload samples from the user's Air6 Ultra; map fields against the original display and official app. FFF2 frame CRC and four state fields verified; preliminary speed compared only at walking pace. Unknown fields show dashes.
-3. Decode verified speed, SOC, voltage, current, power, range, trip, odometer, average speed, temperature, mode, lights and indicators; investigate BMS status/firmware/error codes. Read settings first and only expose supported, tested, reversible settings later.
-4. Expand on-screen settings beyond appearance/language, verified scooter actions, RTC time, trip history and optional SD logging; do not capture device identifiers or personal ride logs in public GitHub.
-5. Establish release provenance, deploy signed OTA assets after hardware acceptance. Test USB recovery and OTA failure/rollback before publishing stable releases.
-
-See [BLE research](docs/PURE_BLE_RESEARCH.md) and [OTA design](docs/OTA.md).
+## Current limitations
+See [0.3.0 DEV acceptance and limitations](docs/DEV_030.md). [FFF2 research](docs/AIR6_FFF2.md) describes the earlier verified passive parser. [OTA provisioning](docs/OTA.md) is unchanged; the DEV build must not be presented as a verified release binary.

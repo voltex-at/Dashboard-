@@ -1,6 +1,7 @@
 #include "pure_ble.h"
 #include "capture.h"
 #include "zyd_candidate_rx.h"
+#include "air6_f1f2.h"
 #include "air6_rx.h"
 #include "memory_diag.h"
 #include <esp_bt_main.h>
@@ -45,7 +46,10 @@ QueueHandle_t logs = nullptr;
 QueueHandle_t scan_snapshot = nullptr;
 QueueHandle_t air6_snapshot = nullptr;
 QueueHandle_t air6_battery_snapshot = nullptr;
+QueueHandle_t f1_live = nullptr;
+QueueHandle_t f1_config = nullptr;
 std::atomic<bool> ui_pending{false};
+std::atomic<unsigned> outstanding{0};
 std::atomic<UiRadioPhase> ui_phase{UiRadioPhase::Idle};
 std::atomic<uint32_t> dropped{0};
 std::atomic<bool> link_up{false};
@@ -106,16 +110,22 @@ class ClientCallbacks final : public BLEClientCallbacks {
 };
 ClientCallbacks client_callbacks;
 
-void printCandidate(const zyd_candidate::Frame& f, void*) {
+void printCandidate(const zyd_candidate::Frame& f, void* context) {
+    const uint32_t generation=*static_cast<uint32_t*>(context);
+    if(!link_up.load()||generation!=link_generation.load())return;
+    air6_f1f2::Sample sample{};
+    sample.frame=f;sample.generation=generation;sample.stamp=millis();sample.valid=true;
+    auto q=f.type==zyd_candidate::Frame::Type::Live?f1_live:f1_config;
+    if(q)xQueueOverwrite(q,&sample);
     if (f.type == zyd_candidate::Frame::Type::Live) {
-        logf("BLE CANDIDATE_UNVERIFIED t_ms=%lu soc=%u speed_raw_a=%u speed_raw_b=%u voltage_dV=%u current_1_64A=%ld temp_a=%d temp_b=%d trip_tenth_raw=%u odo_tenth_raw=%lu word=0x%04X",
+        logf("BLE F1F2 t_ms=%lu soc=%u speed_raw_a=%u speed_raw_b=%u voltage_dV=%u current_1_64A=%ld temp_a=%d temp_b=%d trip_tenth_raw=%u odo_tenth_raw=%lu word=0x%04X",
              static_cast<unsigned long>(millis()), static_cast<unsigned>(f.charge_percent),
              static_cast<unsigned>(f.speed_word_a), static_cast<unsigned>(f.speed_word_b),
              static_cast<unsigned>(f.voltage_decivolts), static_cast<long>(f.current_units_1_64a),
              int(f.temperature_a), int(f.temperature_b), unsigned(f.trip_tenth_units),
              static_cast<unsigned long>(f.odometer_tenth_units), unsigned(f.control_word));
     } else {
-        logf("BLE CANDIDATE_UNVERIFIED config_flags=0x%04X mode_values=%u/%u/%u cruise_value=%u",
+        logf("BLE F1F2 config_flags=0x%04X mode_values=%u/%u/%u cruise_value=%u",
              unsigned(f.config_flags), unsigned(f.mode_limits[0]), unsigned(f.mode_limits[1]),
              unsigned(f.mode_limits[2]), unsigned(f.cruise_limit));
     }
@@ -141,8 +151,7 @@ void onNotify(BLERemoteCharacteristic* characteristic, uint8_t* data,
             if(air6_rx::parse_battery(data,len,battery,generation,stamp))xQueueOverwrite(air6_battery_snapshot,&battery);
         }
     }
-    // The candidate parser is explicitly opt-in and limited to the reported
-    // Pure-family characteristic. It never feeds the production UI.
+    // Separate CRC-validated F1F2 stream; never reinterpret FFF2 packets.
     if (!candidate_enabled.load() || !link_up.load() ||
         uuid != "0000f1f2-0000-1000-8000-00805f9b34fb") return;
     if (svc !=
@@ -156,7 +165,8 @@ void onNotify(BLERemoteCharacteristic* characteristic, uint8_t* data,
         candidate.reset();
         seen_generation = current_generation;
     }
-    candidate.feed(data, len, printCandidate);
+    uint32_t packet_generation=generation;
+    candidate.feed(data, len, printCandidate,&packet_generation);
 }
 
 bool connected() {
@@ -280,6 +290,12 @@ void connect() {
         strlcpy(live.first,"fff0",sizeof(live.first));strlcpy(live.second,"fff2",sizeof(live.second));
         logf("BLE AIR6 requesting live FFF0/FFF2 notifications");
         subscribe(live);
+        if(connected()){
+            candidate_enabled.store(true);++candidate_generation;
+            strlcpy(live.first,"f1f0",sizeof(live.first));strlcpy(live.second,"f1f2",sizeof(live.second));
+            logf("BLE AIR6 requesting F1F0/F1F2 notifications");
+            subscribe(live);
+        }
     }
 }
 
@@ -460,7 +476,7 @@ void runWorker(void*) {
             }
             ++candidate_generation;
             candidate_enabled.store(true);
-            logf("BLE CANDIDATE parser enabled (unverified, console only); explicitly subscribe to F1F0/F1F2 if found");
+            logf("BLE CANDIDATE parser enabled; explicitly subscribe to F1F0/F1F2 if found");
             break;
         case Operation::DecodeDisable:
             candidate_enabled.store(false);
@@ -469,6 +485,7 @@ void runWorker(void*) {
             break;
         }
         if(req.ui)ui_pending.store(false);
+        --outstanding;
     }
 }
 
@@ -495,13 +512,15 @@ bool validUUID(const String& input) {
 void help() {
     Serial.println("BLE commands: ble scan | ble target <MAC> [public|random] | ble connect");
     Serial.println("  ble gatt | ble readall | ble read <service> <char> | ble subscribe <service> <char>");
-    Serial.println("  ble decode on|off (unverified diagnostic parse only)");
+    Serial.println("  ble decode on|off (F1F2 extended telemetry)");
     Serial.println("  ble disconnect | ble clear | ble status | ble help");
     Serial.println("BLE diagnostics only. No application-level writes, pairing bypass or auto-connect.");
 }
 
 bool enqueue(const Request& req) {
+    ++outstanding;
     if (!requests || xQueueSend(requests, &req, 0) != pdTRUE) {
+        --outstanding;
         Serial.println("BLE ERROR worker unavailable or busy; retry after current operation");
         return false;
     }
@@ -516,13 +535,18 @@ void pure_ble_begin() {
     scan_snapshot=xQueueCreate(1,sizeof(UiBleSnapshot));
     air6_snapshot=xQueueCreate(1,sizeof(air6_rx::Sample));
     air6_battery_snapshot=xQueueCreate(1,sizeof(air6_rx::BatterySample));
-    if (!requests || !logs || !scan_snapshot || !air6_snapshot || !air6_battery_snapshot ||
+    f1_live=xQueueCreate(1,sizeof(air6_f1f2::Sample));
+    f1_config=xQueueCreate(1,sizeof(air6_f1f2::Sample));
+    if (!requests || !logs || !scan_snapshot || !air6_snapshot || !air6_battery_snapshot || !f1_live || !f1_config ||
         xTaskCreate(runWorker, "pureBLE", 8192, nullptr, 1, nullptr) != pdPASS) {
         if (requests) vQueueDelete(requests);
         if (logs) vQueueDelete(logs);
         if(scan_snapshot)vQueueDelete(scan_snapshot);
         if(air6_snapshot)vQueueDelete(air6_snapshot);
         if(air6_battery_snapshot)vQueueDelete(air6_battery_snapshot);
+        if(f1_live)vQueueDelete(f1_live);
+        if(f1_config)vQueueDelete(f1_config);
+        f1_live=nullptr;f1_config=nullptr;
         scan_snapshot=nullptr;air6_snapshot=nullptr;air6_battery_snapshot=nullptr;
         requests = nullptr;
         logs = nullptr;
@@ -601,6 +625,7 @@ bool pure_ble_command(const String& command) {
 }
 
 bool pure_ble_connected() { return link_up.load(); }
+bool pure_ble_busy() { return outstanding.load()!=0; }
 
 UiBleSnapshot pure_ble_ui_snapshot(){
     UiBleSnapshot out{};if(scan_snapshot)xQueuePeek(scan_snapshot,&out,0);
@@ -632,6 +657,10 @@ Telemetry pure_ble_telemetry(){
     const uint32_t now=millis();
     auto t=air6_rx::snapshot(sample,connected,generation,now);
     air6_rx::apply_battery(battery,t,generation,now);
+    air6_f1f2::Sample extended{};
+    if(candidate_enabled.load()&&f1_live&&xQueuePeek(f1_live,&extended,0)==pdTRUE)
+        air6_f1f2::apply(extended,t,generation,now);
+    if(!link_up.load()||generation!=link_generation.load())return Telemetry{};
     return t;
 }
 
