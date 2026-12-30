@@ -144,3 +144,8 @@ void nfc_tick(){
   else {uint8_t uid[10]{};size_t len;if(pn532::uid(response,uid,len))observed(uid,len);else noTag();}
   phase=Phase::Send;due=millis()+(s==Stage::Poll?180:15);
 }
+
+UiNfcSnapshot nfc_ui_snapshot(){
+  const auto s=stage.load();
+  return {uint8_t(s==Stage::Disabled?0:s==Stage::Poll?2:s==Stage::Fault?3:1),count,armed};
+}

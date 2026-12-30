@@ -13,6 +13,7 @@ struct Frame {
     enum class Type : uint8_t { Live, Configuration };
     Type type = Type::Live;
     uint8_t charge_percent = 0;
+    uint8_t mode = 0;
     uint16_t speed_word_a = 0;
     uint16_t speed_word_b = 0;
     uint16_t voltage_decivolts = 0;
@@ -62,6 +63,7 @@ inline bool parse(const uint8_t* data, size_t size, Frame& out) {
         result.type = Frame::Type::Live;
         if (data[5] > 100) return false;
         result.charge_percent = data[5];
+        result.mode = data[4];
         result.speed_word_a = readBe16(data + 6);
         result.speed_word_b = readBe16(data + 8);
         result.voltage_decivolts = readBe16(data + 10);

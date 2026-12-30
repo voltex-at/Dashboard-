@@ -1,6 +1,10 @@
 #include "ui_connectivity.h"
 #include <cassert>
 int main(){
+ assert(ota_radio_allowed(false,false,false));
+ assert(!ota_radio_allowed(false,true,false));
+ assert(!ota_radio_allowed(false,false,true));
+ assert(!ota_radio_allowed(true,false,false));
  assert(ui_wifi_credentials_valid("Test", ""));
  assert(ui_wifi_credentials_valid("Test", "12345678"));
  assert(!ui_wifi_credentials_valid("Test", "1234567"));

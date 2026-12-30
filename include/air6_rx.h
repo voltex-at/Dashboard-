@@ -19,6 +19,7 @@ struct Sample {
 struct BatterySample {
   uint32_t generation=0,stamp=0;
   uint8_t percent=0;
+  uint16_t voltage_dv=0;
   bool valid=false;
 };
 inline bool checked(const uint8_t* d,size_t n,uint8_t type){
@@ -37,12 +38,13 @@ inline bool parse(const uint8_t* d,size_t n,Sample& out,uint32_t generation,uint
 // Still provisional pending comparison at another state of charge.
 inline bool parse_battery(const uint8_t* d,size_t n,BatterySample& out,uint32_t generation,uint32_t now){
   if(!checked(d,n,0xA1)||d[9]>100)return false;
-  out.generation=generation;out.stamp=now;out.percent=d[9];out.valid=true;
+  out.generation=generation;out.stamp=now;out.percent=d[9];out.voltage_dv=zyd_candidate::readBe16(d+7);out.valid=true;
   return true;
 }
 inline void apply_battery(const BatterySample& s,Telemetry& t,uint32_t generation,uint32_t now){
   if(!t.connected||!s.valid||s.generation!=generation||uint32_t(now-s.stamp)>kTimeoutMs)return;
   t.valid_mask|=T_BATTERY;t.battery_pct=s.percent;t.battery_provisional=true;
+  if(s.voltage_dv>=300&&s.voltage_dv<=650){t.voltage_v=s.voltage_dv/10.0f;t.valid_mask|=T_VOLTAGE;t.voltage_provisional=true;}
 }
 inline bool fresh(const Sample& s,bool connected,uint32_t generation,uint32_t now){
   return connected&&s.valid&&s.generation==generation&&uint32_t(now-s.stamp)<=kTimeoutMs;

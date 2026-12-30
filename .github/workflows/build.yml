@@ -25,23 +25,25 @@ jobs:
       - run: python -m py_compile scripts/release_manifest.py scripts/merge_usb_image.py
       - run: g++ -std=c++11 -Wall -Wextra -Werror -Iinclude test/air6_rx_test.cpp -o /tmp/air6_rx_test && /tmp/air6_rx_test
       - run: g++ -std=c++11 -Wall -Wextra -Werror -Iinclude test/indicator_blink_test.cpp -o /tmp/indicator_blink_test && /tmp/indicator_blink_test
+      - run: g++ -std=c++11 -Wall -Wextra -Werror -Iinclude test/air6_f1f2_test.cpp -o /tmp/air6_f1f2_test && /tmp/air6_f1f2_test
+      - run: g++ -std=c++11 -Wall -Wextra -Werror -Iinclude test/air6_settings_test.cpp -o /tmp/air6_settings_test && /tmp/air6_settings_test
       - run: pio run -e waveshare_s3_lcd35_v2
       - run: python scripts/verify_memory_layout.py
       - run: python scripts/merge_usb_image.py --output dist/firmware-merged.bin
       - run: bash scripts/render_ui_host.sh dist/ui
-      - name: Browser smoke tests
-        run: |
-          npm install --no-save --no-package-lock playwright@1.62.1
-          npx playwright install --with-deps chromium
-          node test/gateway_browser.cjs dist/web
       - uses: actions/upload-artifact@v4
         with:
-          name: Dashboardy-0.2.6-DEV-waveshare-s3-35-v2
+          name: Dashboardy-0.3.1-DEV-waveshare-s3-35-v2
           path: |
             .pio/build/waveshare_s3_lcd35_v2/firmware.bin
             .pio/build/waveshare_s3_lcd35_v2/bootloader.bin
             .pio/build/waveshare_s3_lcd35_v2/partitions.bin
             dist/firmware-merged.bin
             dist/ui/*.ppm
-            dist/web/*.png
           if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: Dashboardy-0.3.1-diagnostics-not-for-install
+          path: dist/ui/*.ppm
+          if-no-files-found: ignore
