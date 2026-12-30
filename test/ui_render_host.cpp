@@ -131,7 +131,12 @@ int main(int argc,char**argv){
     ui_set_networks(b,w);frame(d);save(out+"/ble-scan.ppm");click(d,200,137);
     assert(ui_take_net_action(a)&&a.kind==UiNetKind::BleConnect&&a.address_type==1&&strcmp(a.address,"02:01:02:03:04:05")==0);
     b.connected=true;b.monitor_state=3;ui_set_networks(b,w);t.valid_mask=0;ui_update(t);frame(d);click(d,350,95);assert(ui_take_net_action(a)&&a.kind==UiNetKind::BleDisconnect);
-    click(d,443,25);click(d,324,18);click(d,230,191);b.connected=false;ui_set_networks(b,w);click(d,430,66);
+    // Model the real asynchronous disconnect before entering the OTA settings.
+    click(d,443,25);b.connected=false;b.monitor_state=0;b.phase=UiRadioPhase::Idle;
+    ui_update(Telemetry{});ui_set_networks(b,w);frame(d);
+    click(d,324,18);assert(has_label(lv_screen_active(),"Vehicle"));
+    click(d,430,66);assert(has_label(lv_screen_active(),"OTA / WI-FI"));
+    assert(has_label(lv_screen_active(),"Scan Wi-Fi"));
     save(out+"/wifi-idle.ppm");click(d,80,95);assert(ui_take_net_action(a)&&a.kind==UiNetKind::WifiScan);
     w.count=1;w.phase=UiRadioPhase::Ready;strcpy(w.networks[0].ssid,"Bench WiFi");w.networks[0].secured=true;w.networks[0].rssi=-44;
     ui_set_networks(b,w);frame(d);save(out+"/wifi-scan.ppm");click(d,200,137);frame(d);
