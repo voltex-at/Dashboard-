@@ -1,5 +1,6 @@
 #include "ui_kinetic.h"
 #include "indicator_blink.h"
+#include "ota.h"
 #include <lvgl.h>
 #include <cmath>
 #include <cstdio>
@@ -357,9 +358,10 @@ lv_obj_t* action(lv_obj_t* parent,int x,int y,int w,int h,const char* caption,lv
     return b;
 }
 // Network pages use the same LVGL widgets/palette as the dashboard settings.
-enum class NetPage : uint8_t { None, Confirm, Menu, Ble, Wifi, WifiForm, Web };
+enum class NetPage : uint8_t { None, Confirm, Menu, Ble, Wifi, WifiForm, Details, Nfc, OtaConfirm };
 NetPage netPage=NetPage::None;
 lv_obj_t* net=nullptr;lv_obj_t* ssidInput=nullptr;lv_obj_t* passwordInput=nullptr;lv_obj_t* keyboard=nullptr;lv_obj_t* formError=nullptr;
+lv_obj_t* detail_values[8]{};
 UiBleSnapshot bleState{};UiWifiSnapshot wifiState{};UiNetAction nextNet{};
 uint8_t pageIndex=0;bool netAck=false,can_network=true,need_net_ack=false;
 char formSsid[33]{};bool formSecured=false;
@@ -374,8 +376,8 @@ void close_net(){
 }
 void net_close(lv_event_t*){close_net();}
 void net_back(lv_event_t*){
-    if(netPage==NetPage::WifiForm||netPage==NetPage::Web){open_net(NetPage::Wifi);return;}
-    if(netPage==NetPage::Ble||netPage==NetPage::Wifi){if(settings)close_net();else open_net(NetPage::Menu);return;}
+    if(netPage==NetPage::WifiForm||netPage==NetPage::OtaConfirm){open_net(NetPage::Wifi);return;}
+    if(netPage==NetPage::Ble||netPage==NetPage::Wifi||netPage==NetPage::Details||netPage==NetPage::Nfc){if(settings)close_net();else open_net(NetPage::Menu);return;}
     close_net();
 }
 void net_confirm(lv_event_t*){if(can_network){netAck=true;open_net(NetPage::Menu);}}
@@ -391,7 +393,7 @@ bool queue_net(const UiNetAction& a){
     if(!can_network||(need_net_ack&&!netAck)||nextNet.kind!=UiNetKind::None)return false;
     nextNet=a;return true;
 }
-void simple_net(lv_event_t* e){UiNetAction a{};a.kind=static_cast<UiNetKind>(reinterpret_cast<intptr_t>(lv_event_get_user_data(e)));queue_net(a);}
+void simple_net(lv_event_t* e){UiNetAction a{};a.kind=static_cast<UiNetKind>(reinterpret_cast<intptr_t>(lv_event_get_user_data(e)));if(queue_net(a)&&a.kind==UiNetKind::OtaInstall)open_net(NetPage::Wifi);}
 void make_action(int x,int y,int w,int h,const char* text,UiNetKind kind){action(net,x,y,w,h,text,simple_net,reinterpret_cast<void*>(static_cast<intptr_t>(kind)));}
 void net_page_step(lv_event_t* e){
     const int step=static_cast<int>(reinterpret_cast<intptr_t>(lv_event_get_user_data(e)));
@@ -441,7 +443,7 @@ void render_net(){
     if(net){if(passwordInput)lv_textarea_set_text(passwordInput,"");lv_obj_delete(net);}
     ssidInput=passwordInput=keyboard=formError=nullptr;
     net=panel(u.root,0,0,480,320);lv_obj_set_style_bg_color(net,lv_color_hex(BG),0);lv_obj_set_style_bg_opa(net,LV_OPA_COVER,0);lv_obj_add_flag(net,LV_OBJ_FLAG_CLICKABLE);
-    const char* title=netPage==NetPage::Ble?tr("BLUETOOTH / BLE","BLUETOOTH / BLE","BLUETOOTH / BLE"):netPage==NetPage::Wifi?tr("WI-FI / NETWORK","WLAN / NETZWERK","WI-FI / SIEĆ"):netPage==NetPage::WifiForm?tr("CONNECT WI-FI","WLAN VERBINDEN","POŁĄCZ WI-FI"):netPage==NetPage::Web?tr("WEB PANEL","WEB-OBERFLÄCHE","PANEL WEB"):tr("CONNECTIONS","VERBINDUNGEN","POŁĄCZENIA");
+    const char* title=netPage==NetPage::Ble?tr("BLUETOOTH / BLE","BLUETOOTH / BLE","BLUETOOTH / BLE"):netPage==NetPage::Wifi?tr("OTA / WI-FI","OTA / WLAN","OTA / WI-FI"):netPage==NetPage::WifiForm?tr("CONNECT WI-FI","WLAN VERBINDEN","POŁĄCZ WI-FI"):netPage==NetPage::Details?tr("LIVE DETAILS","LIVE-DATEN","DANE LIVE"):netPage==NetPage::Nfc?"NFC":netPage==NetPage::OtaConfirm?"OTA":tr("CONNECTIONS","VERBINDUNGEN","POŁĄCZENIA");
     label(net,14,13,310,F16,palette.ice,title);
     action(net,419,6,47,37,LV_SYMBOL_CLOSE,net_close,nullptr,LV_FONT_DEFAULT);
     if(netPage==NetPage::Confirm){
@@ -451,8 +453,10 @@ void render_net(){
       action(net,18,258,444,48,tr("Cancel","Abbrechen","Anuluj"),net_close);return;
     }
     if(netPage==NetPage::Menu){
-      action(net,16,65,448,76,tr("BLE - scan and connect","BLE koppeln / verbinden","BLE - wyszukaj i połącz"),net_open,reinterpret_cast<void*>(static_cast<intptr_t>(NetPage::Ble)));
-      action(net,16,155,448,76,tr("Wi-Fi and web panel","WLAN und Web-Oberfläche","Wi-Fi i panel web"),net_open,reinterpret_cast<void*>(static_cast<intptr_t>(NetPage::Wifi)));
+      action(net,16,63,448,49,tr("BLE - scan and connect","BLE koppeln / verbinden","BLE - wyszukaj i połącz"),net_open,reinterpret_cast<void*>(static_cast<intptr_t>(NetPage::Ble)));
+      action(net,16,119,448,49,tr("OTA Wi-Fi only","Nur OTA-WLAN","Wi-Fi tylko OTA"),net_open,reinterpret_cast<void*>(static_cast<intptr_t>(NetPage::Wifi)));
+      action(net,16,175,219,65,tr("Live details","Live-Daten","Dane live"),net_open,reinterpret_cast<void*>(static_cast<intptr_t>(NetPage::Details)));
+      action(net,245,175,219,65,"NFC",net_open,reinterpret_cast<void*>(static_cast<intptr_t>(NetPage::Nfc)));
       action(net,16,267,448,42,tr("Back","Zurück","Wróć"),net_back);return;
     }
     if(netPage==NetPage::WifiForm){
@@ -462,33 +466,65 @@ void render_net(){
       formError=label(net,14,138,452,F12,MUTED,tr("Password not saved after restart","Passwort nach Neustart nicht gespeichert","Hasło nie jest zapisywane po restarcie"));
       keyboard=lv_keyboard_create(net);lv_obj_set_align(keyboard,LV_ALIGN_TOP_LEFT);lv_obj_set_pos(keyboard,0,157);lv_obj_set_size(keyboard,480,163);lv_obj_set_style_bg_color(keyboard,lv_color_hex(0x101D2E),LV_PART_MAIN);lv_obj_set_style_bg_color(keyboard,lv_color_hex(0x23364D),LV_PART_ITEMS);lv_obj_set_style_text_color(keyboard,lv_color_hex(TEXT),LV_PART_ITEMS);lv_obj_set_style_border_color(keyboard,lv_color_hex(0x3B526D),LV_PART_ITEMS);lv_obj_set_style_bg_color(keyboard,lv_color_hex(0x23617B),LV_PART_ITEMS|LV_STATE_PRESSED);lv_keyboard_set_textarea(keyboard,formSsid[0]?passwordInput:ssidInput);return;
     }
-    if(netPage==NetPage::Web){
-      label(net,14,51,452,F16,MUTED,tr("Private network only; do not expose port 80.","Nur privat; Port 80 nicht freigeben.","Tylko sieć prywatna; nie udostępniaj portu 80."));
-      if(wifiState.ap||wifiState.connected){
-        char line[80];snprintf(line,sizeof(line),"SSID: %s",wifiState.ssid);label(net,14,88,452,F16,TEXT,line);
-        if(wifiState.ap){snprintf(line,sizeof(line),"WPA2: %s",wifiState.ap_password);label(net,14,118,452,F16,TEXT,line);}
-        snprintf(line,sizeof(line),"http://%s",wifiState.ip);label(net,14,151,452,F18,palette.ice,line);
-        if(wifiState.gateway){label(net,14,191,452,F12,MUTED,tr("Session token - enter in web panel","Session-Token im Web eingeben","Token sesji - wpisz w panelu web"));label(net,14,214,452,F16,TEXT,wifiState.token);}
-        make_action(180,265,285,43,wifiState.gateway?tr("Stop web panel","Web stoppen","Wyłącz panel"):tr("Start web panel","Web starten","Uruchom panel"),wifiState.gateway?UiNetKind::GatewayStop:UiNetKind::GatewayStart);
-      }else label(net,14,105,452,F16,MUTED,tr("Connect Wi-Fi or create a private AP first.","Zuerst WLAN verbinden oder AP starten.","Najpierw połącz Wi-Fi lub uruchom AP."));
-      action(net,14,265,150,43,tr("Back","Zurück","Wróć"),net_back);return;
+    if(netPage==NetPage::OtaConfirm){
+      label(net,14,64,452,F16,TEXT,tr("Parked with stable power?","Stillstand und stabile Versorgung?","Postój i stabilne zasilanie?"));
+      label(net,14,105,452,F12,MUTED,tr("Install signed update; do not remove power.","Signiertes Update; Strom nicht trennen.","Instalacja podpisanej wersji. Nie odłączaj zasilania."));
+      make_action(14,167,452,61,tr("Install on bench","Im Stand installieren","Instaluj na postoju"),UiNetKind::OtaInstall);
+      action(net,14,265,452,43,tr("Back","Zurück","Wróć"),net_back);return;
+    }
+    if(netPage==NetPage::Nfc){
+      label(net,14,55,452,F16,MUTED,tr("PN532: local card test only","PN532: lokaler Kartentest","PN532: tylko lokalny test karty"));
+      label(net,14,85,452,F12,MUTED,tr("No scooter locking in this build.","Keine Rollersperre in diesem Build.","Blokada hulajnogi nieaktywna w tej wersji."));
+      make_action(14,123,220,43,tr("Enable reader","Leser an","Włącz czytnik"),UiNetKind::NfcOn);
+      make_action(246,123,220,43,tr("Disable reader","Leser aus","Wyłącz czytnik"),UiNetKind::NfcOff);
+      make_action(14,179,452,43,tr("Enroll next card (USB status)","Karte speichern (USB-Status)","Dodaj kartę (status USB)"),UiNetKind::NfcEnroll);
+      action(net,14,265,452,43,tr("Back","Zurück","Wróć"),net_back);return;
+    }
+    if(netPage==NetPage::Details){
+      const auto& t=last_telemetry;
+      struct Row{const char* title;TelemetryBit bit;float value;const char* format;};
+      const Row rows[]={
+        {tr("Battery","Akku","Akumulator"),T_BATTERY,t.battery_pct,"%.0f%%"},
+        {tr("Voltage","Spannung","Napięcie"),T_VOLTAGE,t.voltage_v,"%.1f V"},
+        {tr("Current","Strom","Prąd"),T_CURRENT,t.current_a,"%.1f A"},
+        {tr("Power","Leistung","Moc"),T_POWER,t.power_w,"%.1f W"},
+        {tr("Controller temp.","Regler-Temp.","Temp. sterownika"),T_TEMP,t.temp_c,"%.0f °C"},
+        {tr("Motor temp.","Motor-Temp.","Temp. silnika"),T_MOTOR_TEMP,t.motor_temp_c,"%.0f °C"},
+        {tr("Trip","Strecke","Dystans"),T_TRIP,t.trip_km,"%.1f km"},
+        {tr("Odometer","Kilometerstand","Przebieg"),T_ODO,t.odo_km,"%.1f km"}
+      };
+      for(unsigned i=0;i<8;i++){
+        label(net,14,49+int(i)*25,270,F16,MUTED,rows[i].title);
+        char value[35]="--";if(t.valid_mask&rows[i].bit)snprintf(value,sizeof(value),rows[i].format,rows[i].value);
+        detail_values[i]=label(net,300,49+int(i)*25,166,F16,TEXT,value);
+      }
+      action(net,14,265,452,43,tr("Back","Zurück","Wróć"),net_back);return;
     }
     const bool isBle=netPage==NetPage::Ble;
     UiRadioPhase phase=isBle?bleState.phase:wifiState.phase;
     const bool busy=phase==UiRadioPhase::Scanning||phase==UiRadioPhase::Connecting;
-    const bool linked=isBle?bleState.connected:(wifiState.connected||wifiState.ap);
+    const bool linked=isBle?bleState.connected:wifiState.connected;
     label(net,14,49,452,F16,linked?GREEN:MUTED,phase_text(phase,linked));
     if(isBle){
-      if(!busy&&!linked)make_action(14,77,220,38,tr("Scan BLE","BLE suchen","Skanuj BLE"),UiNetKind::BleScan);
+      if(!busy&&!linked&&!wifiState.radio_on)make_action(14,77,220,38,tr("Scan BLE","BLE suchen","Skanuj BLE"),UiNetKind::BleScan);
       if(linked)make_action(246,77,220,38,tr("Disconnect","Trennen","Rozłącz"),UiNetKind::BleDisconnect);
     }else{
-      if(!busy&&!wifiState.ap){make_action(14,77,141,38,tr("Scan Wi-Fi","WLAN suchen","Skanuj Wi-Fi"),UiNetKind::WifiScan);action(net,169,77,141,38,tr("Manual SSID","Manuell","Ręcznie"),wifi_manual);}
-      if(!busy){make_action(324,77,142,38,linked?tr("Disconnect","Trennen","Rozłącz"):tr("Private AP","Privater AP","Prywatny AP"),linked?UiNetKind::WifiDisconnect:UiNetKind::WifiAp);}
+      if(!busy&&!linked&&!bleState.connected&&!demo_enabled){make_action(14,77,141,38,tr("Scan Wi-Fi","WLAN suchen","Skanuj Wi-Fi"),UiNetKind::WifiScan);action(net,169,77,141,38,tr("Manual SSID","Manuell","Ręcznie"),wifi_manual);}
+      if(wifiState.radio_on)make_action(324,77,142,38,tr("Wi-Fi OFF","WLAN AUS","Wi-Fi WYŁ"),UiNetKind::WifiDisconnect);
     }
     const int count=isBle?bleState.count:wifiState.count;
     const int maxPage=count?(count-1)/4:0;if(pageIndex>maxPage)pageIndex=uint8_t(maxPage);
-    if(isBle&&linked)label(net,14,143,452,F16,MUTED,tr("BLE link active. Use web panel for GATT.","BLE aktiv. GATT über Web-Oberfläche.","BLE aktywne. GATT w panelu web."));
-    else if(!isBle&&wifiState.ap){label(net,14,143,452,F16,MUTED,tr("Private AP active. Open web panel.","Privater AP aktiv. Web öffnen.","Prywatny AP aktywny. Otwórz panel web."));}
+    if(isBle&&wifiState.radio_on)label(net,14,143,452,F16,MUTED,tr("Turn off OTA Wi-Fi first.","Zuerst OTA-WLAN ausschalten.","Najpierw wyłącz Wi-Fi OTA."));
+    else if(isBle&&linked)label(net,14,143,452,F16,MUTED,tr("BLE active. USB diagnostics available.","BLE aktiv. USB-Diagnose verfügbar.","BLE aktywne. Diagnostyka przez USB."));
+    else if(!isBle&&bleState.connected){label(net,14,143,452,F16,MUTED,tr("Disconnect BLE before OTA.","Vor OTA BLE trennen.","Rozłącz BLE przed OTA."));}
+    else if(!isBle&&(linked||wifiState.ota_state==uint8_t(OtaState::ReadyToReboot))){
+      label(net,14,119,452,F12,MUTED,wifiState.ota_message);
+      if(wifiState.ota_version[0])label(net,14,150,452,F16,TEXT,wifiState.ota_version);
+      const auto state=static_cast<OtaState>(wifiState.ota_state);
+      if(state==OtaState::Available)action(net,14,185,452,54,tr("Review installation","Installation prüfen","Sprawdź instalację"),net_open,reinterpret_cast<void*>(static_cast<intptr_t>(NetPage::OtaConfirm)));
+      else if(state==OtaState::ReadyToReboot)make_action(14,185,452,54,tr("Restart on bench","Im Stand neu starten","Restart na postoju"),UiNetKind::OtaReboot);
+      else if(state!=OtaState::Disabled&&state!=OtaState::Checking&&state!=OtaState::Downloading)make_action(14,185,452,54,tr("Check update","Update suchen","Sprawdź aktualizację"),UiNetKind::OtaCheck);
+    }
     else if(!busy){
         for(int row=0;row<4;row++){
             int i=pageIndex*4+row;if(i>=count)break;char line[110];
@@ -499,8 +535,8 @@ void render_net(){
         if(count==0)label(net,14,145,452,F16,MUTED,isBle?tr("Turn on your scooter and close its app.","Scooter einschalten und App schließen.","Włącz hulajnogę i zamknij jej aplikację."):tr("Scan or enter network name manually.","Suchen oder Netzwerkname eingeben.","Skanuj lub wpisz nazwę sieci ręcznie."));
     }
     action(net,14,265,110,43,tr("Back","Zurück","Wróć"),net_back);
-    if(!isBle)action(net,132,265,176,43,tr("Web panel","Web-Oberfläche","Panel web"),net_open,reinterpret_cast<void*>(static_cast<intptr_t>(NetPage::Web)));
-    if(!busy&&!(isBle&&linked)&&!(wifiState.ap&&!isBle)&&count>4){
+    if(!isBle&&!linked)label(net,132,279,170,F12,MUTED,tr("OTA only","Nur OTA","Tylko OTA"));
+    if(!busy&&!(isBle&&linked)&&!(!isBle&&linked)&&count>4){
       if(pageIndex>0)action(net,322,265,67,43,"<",net_page_step,reinterpret_cast<void*>(static_cast<intptr_t>(-1)));
       if(pageIndex<maxPage)action(net,399,265,67,43,">",net_page_step,reinterpret_cast<void*>(static_cast<intptr_t>(1)));
     }
@@ -525,14 +561,16 @@ void open_settings(lv_event_t*){
     lv_obj_add_flag(settings,LV_OBJ_FLAG_CLICKABLE);
     label(settings,16,13,146,F16,palette.ice,tr("SETTINGS","EINSTELLUNGEN","USTAWIENIA"));
     action(settings,166,8,115,35,tr("BLE connect","BLE koppeln","Połącz BLE"),net_open,reinterpret_cast<void*>(static_cast<intptr_t>(NetPage::Ble)),F12);
-    action(settings,289,8,115,35,tr("Wi-Fi","WLAN","Wi-Fi"),net_open,reinterpret_cast<void*>(static_cast<intptr_t>(NetPage::Wifi)),F12);
+    action(settings,289,8,115,35,tr("OTA Wi-Fi","OTA WLAN","OTA Wi-Fi"),net_open,reinterpret_cast<void*>(static_cast<intptr_t>(NetPage::Wifi)),F12);
     action(settings,413,8,51,35,LV_SYMBOL_CLOSE,settings_back,nullptr,LV_FONT_DEFAULT);
     label(settings,16,59,440,F16,MUTED,tr("Dashboard design","Dashboard-Design","Wygląd kokpitu"));
     const char* names[]={"Kinetic PRO","Kinetic SPORT","APEX"};
     for(int i=0;i<3;i++) choices[i]=action(settings,16+i*151,85,145,54,names[i],choose,reinterpret_cast<void*>(static_cast<intptr_t>(i)));
     label(settings,16,158,440,F16,MUTED,tr("Language","Sprache","Język"));
     const char* langs[]={"English","Deutsch","Polski"};
-    for(int i=0;i<3;i++)choices[i+3]=action(settings,16+i*151,184,145,49,langs[i],choose,reinterpret_cast<void*>(static_cast<intptr_t>(i+3)));
+    for(int i=0;i<3;i++)choices[i+3]=action(settings,16+i*151,184,145,38,langs[i],choose,reinterpret_cast<void*>(static_cast<intptr_t>(i+3)));
+    action(settings,16,228,219,27,tr("Live details","Live-Daten","Dane live"),net_open,reinterpret_cast<void*>(static_cast<intptr_t>(NetPage::Details)),F12);
+    action(settings,245,228,219,27,"NFC",net_open,reinterpret_cast<void*>(static_cast<intptr_t>(NetPage::Nfc)),F12);
     action(settings,16,258,148,48,tr("Cancel","Abbrechen","Anuluj"),settings_back);
     auto* apply=action(settings,177,258,287,48,tr("Apply","Übernehmen","Zastosuj"),settings_apply);
     lv_obj_set_style_bg_color(apply,lv_color_hex(0x235975),0);
@@ -640,11 +678,17 @@ void ui_update(const Telemetry& t) {
     need_net_ack=ui_network_confirm_required(demo_enabled,t.connected,speedTrusted);
     // Provisional speed must never authorize settings. Any nonzero raw motion
     // also closes connection menus, including when the display rounds to 0.
-    if(!demo_enabled&&t.connected&&t.speed_provisional&&t.motion_detected){
+    if(!demo_enabled&&t.connected&&t.motion_detected){
         can_settings=false;can_network=false;need_net_ack=false;
     }
     if(!can_settings && settings)close_settings();
     if(!can_network&&net){close_net();memset(&nextNet,0,sizeof(nextNet));}
+    if(netPage==NetPage::Details){
+        const float values[]={t.battery_pct,t.voltage_v,t.current_a,t.power_w,t.temp_c,t.motor_temp_c,t.trip_km,t.odo_km};
+        const TelemetryBit bits[]={T_BATTERY,T_VOLTAGE,T_CURRENT,T_POWER,T_TEMP,T_MOTOR_TEMP,T_TRIP,T_ODO};
+        const char* formats[]={"%.0f%%","%.1f V","%.1f A","%.1f W","%.0f °C","%.0f °C","%.1f km","%.1f km"};
+        for(unsigned i=0;i<8;i++){char value[35]="--";if(t.valid_mask&bits[i])snprintf(value,sizeof(value),formats[i],values[i]);set_label(detail_values[i],value,TEXT);}
+    }
     const bool speed=available(t,T_SPEED,t.speed_kmh), battery=available(t,T_BATTERY,t.battery_pct);
     const bool power=available(t,T_POWER,t.power_w), temp=available(t,T_TEMP,t.temp_c);
     const lv_font_t* speedFont=(!apex()&&speed&&t.speed_kmh>=99.5f)?F48:&dash_speed_84;
@@ -714,7 +758,7 @@ void ui_set_demo(bool enabled) {
 void ui_set_networks(const UiBleSnapshot& ble,const UiWifiSnapshot& wifi){
     bool bleChange=memcmp(&bleState,&ble,sizeof(ble))!=0,wifiChange=memcmp(&wifiState,&wifi,sizeof(wifi))!=0;
     bleState=ble;wifiState=wifi;
-    if((netPage==NetPage::Ble&&bleChange)||((netPage==NetPage::Wifi||netPage==NetPage::Web)&&wifiChange))render_net();
+    if((netPage==NetPage::Ble&&(bleChange||wifiChange))||(netPage==NetPage::Wifi&&(wifiChange||bleChange)))render_net();
 }
 bool ui_take_net_action(UiNetAction& a){
     if(nextNet.kind==UiNetKind::None)return false;

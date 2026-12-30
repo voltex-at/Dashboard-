@@ -1,0 +1,43 @@
+name: Publish verified 0.3.0 DEV artifact
+on:
+  push:
+    branches: ['dev/0.3.0']
+    paths: ['.github/workflows/publish-dev-030.yml']
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download successful CI artifact (pinned run and name)
+        uses: actions/download-artifact@v4
+        with:
+          name: Dashboardy-0.3.0-DEV-waveshare-s3-35-v2
+          run-id: 52642366380
+          github-token: ${{ github.token }}
+          path: verified
+      - name: Verify the exact firmware bytes
+        run: |
+          set -euo pipefail
+          mkdir -p release
+          cp verified/.pio/build/waveshare_s3_lcd35_v2/firmware.bin release/firmware.bin
+          cp verified/dist/firmware-merged.bin release/firmware-merged.bin
+          cd release
+          cat > SHA256SUMS.txt <<'EOF'
+          e6430a54dec18fa0338c233cdd163587677de5396c1cbc2317c5037a69330b24  firmware.bin
+          589cc424201a2416a3a878721970a6a4f36d83a34c82bf52092c4f73d45d40bb  firmware-merged.bin
+          EOF
+          sha256sum -c SHA256SUMS.txt
+      - name: Publish separate USB DEV prerelease, never latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if gh release view v0.3.0-dev >/dev/null 2>&1; then
+            echo "Release already exists; refusing to overwrite." >&2
+            exit 1
+          fi
+          gh release create v0.3.0-dev --target 03a8bf41705c1a0fe72c6c01dbf40365d334b28a --prerelease --latest=false --title "Dashboardy 0.3.0 DEV (Waveshare 3.5 rev 2)" --notes "Exact firmware from successful CI run 52642366380. Test version, not physically accepted and not signed for OTA. Full USB image: firmware-merged.bin at 0x0. App-only firmware.bin must never be flashed at 0x0. Back up the device first. NFC local tag test only." release/firmware.bin release/firmware-merged.bin release/SHA256SUMS.txt
+          gh release view v0.3.0-dev --json url,isPrerelease,isDraft,tagName,assets
