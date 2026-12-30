@@ -1,0 +1,105 @@
+name: Velocity 0.4.6 first public OTA test
+on:
+  push:
+    branches: ['ota/field-test-0.4.6']
+permissions:
+  contents: read
+jobs:
+  publish:
+    if: github.repository == 'voltex-at/Dashboard-' && github.event_name == 'push'
+    permissions:
+      contents: write
+      actions: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Verify the exact pre-signed CI artifact for 0.4.6
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo=voltex-at/Dashboard-
+          gh api repos/$repo/actions/runs/52798682858 | jq -e '.conclusion=="success" and .head_sha=="3ee7b25ebdfd0533bbee130fe24e97a090ec1789"'
+          gh api repos/$repo/actions/artifacts/18261850382/zip > build.zip
+          echo 'b75c8beb65673917fdac1c81b3ae20ad286ecec1075f20e82389ebeb052f4baa  build.zip' | sha256sum -c -
+          unzip -p build.zip .pio/build/waveshare_s3_lcd35_v2/firmware.bin > firmware.bin
+          echo '03a8374ae844be54be088dc795a8714c5fbaaeadc72dabc99bbdda15803d5d5e  firmware.bin' | sha256sum -c -
+          echo 'ewogICJzY2hlbWEiOiAxLAogICJ2ZXJzaW9uIjogIjAuNC42IiwKICAiYm9hcmQiOiAid2F2ZXNoYXJlX3MzX2xjZDM1X3YyIiwKICAic2l6ZSI6IDIzMTM0ODgsCiAgInNoYTI1NiI6ICIwM2E4Mzc0YWU4NDRiZTU0YmUwODhkYzc5NWE4NzE0YzVmYmFhZWFkYzcyZGFiYzk5YmJkZGExNTgwM2Q1ZDVlIiwKICAidXJsIjogImh0dHBzOi8vZ2l0aHViLmNvbS92b2x0ZXgtYXQvRGFzaGJvYXJkLS9yZWxlYXNlcy9kb3dubG9hZC92MC40LjYvZmlybXdhcmUuYmluIiwKICAic2lnbmF0dXJlIjogIk1FWUNJUUR4YlJLL3lCa2p3dURoSDNEdHFvRFJCc1VDaVZlYkVjUlA0REFydzFCU053SWhBS2J2dmxJSUIwRG9HRDZqSmpYRGJPd1BRc3FaZitRWURIRUpuNmMzOVA1eiIKfQo=' | base64 -d > ota.json
+          echo 'LS0tLS1CRUdJTiBQVUJMSUMgS0VZLS0tLS0KTUZrd0V3WUhLb1pJemowQ0FRWUlLb1pJemowREFRY0RRZ0FFeGJ4cUN1eDlDQk9sYUozM3ZNODY3cUowcTFtYQphTjliNDRzYmpJUURFYlY4Z3J0TFAzMlcxMVVRdnkxVnBuQXNuUDIrRE53dTNCUmNONmxCRkNSVUVBPT0KLS0tLS1FTkQgUFVCTElDIEtFWS0tLS0tCg==' | base64 -d > verify.pem
+          python3 - <<'PY'
+          import json,hashlib,base64,pathlib,subprocess
+          m=json.load(open('ota.json'))
+          fw=pathlib.Path('firmware.bin').read_bytes()
+          assert m['schema']==1 and m['version']=='0.4.6' and m['board']=='waveshare_s3_lcd35_v2'
+          assert m['url']=='https://github.com/voltex-at/Dashboard-/releases/download/v0.4.6/firmware.bin'
+          assert m['size']==len(fw)<=0x300000 and m['sha256']==hashlib.sha256(fw).hexdigest()
+          assert pathlib.Path('verify.pem').read_bytes() in fw
+          der=subprocess.check_output(['openssl','pkey','-pubin','-in','verify.pem','-outform','DER'])
+          assert hashlib.sha256(der).hexdigest()=='38e1957772e5e96b9520b5c42f94059449dfbf5d64f5d2e6f10875eea3c3b1fb'
+          pathlib.Path('signature.der').write_bytes(base64.b64decode(m['signature'],validate=True))
+          data='schema=1\nrepo=voltex-at/Dashboard-\n'+''.join(k+'='+str(m[k])+'\n' for k in ('version','board','size','sha256','url'))
+          subprocess.run(['openssl','dgst','-sha256','-verify','verify.pem','-signature','signature.der'],input=data.encode(),check=True)
+          PY
+          sha256sum firmware.bin ota.json > SHA256SUMS
+      - name: Publish only this test version with explicit field-test notice
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo=voltex-at/Dashboard-
+          gh api repos/$repo/releases | jq -e 'all(.[]; .tag_name!="v0.4.6")'
+          gh api repos/$repo/git/matching-refs/tags/v0.4.6 | jq -e 'all(.[]; .ref!="refs/tags/v0.4.6")'
+          cat > notes.md <<'END'
+          **Public OTA test for the secondary Waveshare ESP32-S3 Touch LCD 3.5 rev 2 display. Hardware validation pending.** Marked Latest so the 0.4.5 display can find this first signed test. Installation is manual.
+
+          With the scooter parked, keep the display on reliable power, disconnect BLE, disable demo and connect Wi-Fi. Select OTA, check for 0.4.6 and confirm. Restart only after completion. Keep a USB backup. The attached firmware.bin is the OTA application only. Do not flash it at address 0.
+
+          - Passive indicator reception in the cockpit. Details and Vehicle request extended telemetry automatically. A return to the cockpit can briefly reconnect BLE if the scooter stops A0 notifications.
+          - Configuration writes request an ATT response where available. The display checks controller readback separately and reports differing values or missing data. No automatic write retry.
+          - No claim of support for physical speed or start-mode changes. Do not rely on this test build for safety-critical indications. The update does not flash the scooter.
+          END
+          gh release create v0.4.6 firmware.bin ota.json SHA256SUMS --repo "$repo" --target 3ee7b25ebdfd0533bbee130fe24e97a090ec1789 --latest --title 'Dashboardy Velocity 0.4.6 | OTA TEST | Waveshare 3.5 rev 2' --notes-file notes.md
+          gh api repos/$repo/releases/latest | jq -e '.tag_name=="v0.4.6" and .draft==false and .prerelease==false'
+      - name: Check public download URLs without credentials
+        run: |
+          set -eu
+          mkdir received
+          cd received
+          for i in 1 2 3 4 5; do
+            if curl -sfL --proto '=https' --proto-redir '=https' --max-time 35 'https://github.com/voltex-at/Dashboard-/releases/latest/download/ota.json' -o ota.json && cmp ota.json ../ota.json; then break; fi
+            sleep 6
+          done
+          cmp ota.json ../ota.json
+          curl -fsSL --proto '=https' --proto-redir '=https' --max-time 60 --retry 3 'https://github.com/voltex-at/Dashboard-/releases/download/v0.4.6/firmware.bin' -o firmware.bin
+          sha256sum -c ../SHA256SUMS
+          python3 - <<'PY'
+          import ssl,socket,http.client,urllib.parse,hashlib,pathlib,re,json
+          app=pathlib.Path('firmware.bin').read_bytes()
+          ca=re.findall(rb'-----BEGIN CERTIFICATE-----[A-Za-z0-9+=/\r\n]+-----END CERTIFICATE-----',app)
+          assert len(ca)==19
+          ctx=ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+          ctx.maximum_version=ssl.TLSVersion.TLSv1_2
+          ctx.load_verify_locations(cadata=b'\n'.join(ca).decode('ascii'))
+          base='https://github.com/voltex-at/Dashboard-/releases/'
+          def check(url,path):
+              for hop in range(5):
+                  assert len(url)<=8192 and url.startswith((base,'https://release-assets.githubusercontent.com/','https://objects.githubusercontent.com/','https://github-releases.githubusercontent.com/'))
+                  u=urllib.parse.urlsplit(url)
+                  h=http.client.HTTPSConnection(u.hostname,timeout=30,context=ctx)
+                  h.request('GET',u.path+('?' + u.query if u.query else ''),headers={'Accept-Encoding':'identity','User-Agent':'ESP32HTTPClient'})
+                  r=h.getresponse()
+                  print(path,u.hostname,r.status)
+                  if r.status in (301,302,303,307,308):
+                      url=r.getheader('Location')
+                      h.close()
+                      continue
+                  assert r.status==200 and r.getheader('Content-Encoding','identity')=='identity'
+                  target=pathlib.Path(path).read_bytes()
+                  assert int(r.getheader('Content-Length'))==len(target) and r.read()==target
+                  h.close()
+                  print('PASS: OTA HTTPS chain, content length and payload',path)
+                  return
+              raise RuntimeError('redirect count')
+          check(base+'latest/download/ota.json','ota.json')
+          check(json.loads(pathlib.Path('ota.json').read_text())['url'],'firmware.bin')
+          PY
