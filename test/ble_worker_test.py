@@ -5,6 +5,9 @@ source=Path('src/pure_ble.cpp').read_text()
 def take(a,b):
     s=source.index(a)
     return source[s:source.index(b,s)]
+assert source.count("client->disconnect()")==1
+assert "client->disconnect()" in take("case Operation::Disconnect:", "case Operation::Clear:")
+assert "BleView" not in source and "signals_only" not in source
 code=r"""
 #include <atomic>
 #include <cassert>
@@ -55,14 +58,6 @@ code+=take("enum class Operation","struct Log")+take("std::atomic<bool> ui_pendi
 code+=r"""
 bool connected(){return link_up.load();}
 bool targetWasScannedZyd(){return true;}
-struct PeerMock{
- int resets=0;
- void disconnect(){++resets;link_up=false;candidate_enabled=false;++link_generation;}
-} peer,*client=&peer;
-void connect(bool passive,bool returning){
- assert(passive&&returning);signals_only=true;link_up=true;monitor_tx=nullptr;monitor_state=0;
- monitor_generation=++link_generation;framesA0=0;gotF1=false;a0AfterF1=false;basic_started=tick;recovery.reset(tick);
-}
 BLERemoteCharacteristic* resolve(const Request& r){return !strcmp(r.second,"fff2")?&rx:&tx;}
 int extended=0;
 void subscribe(const Request& r){assert(!strcmp(r.second,"f1f2"));++extended;}
@@ -81,7 +76,7 @@ void notify(BLERemoteCharacteristic* ch,uint8_t* d){
 void step(){tick+=100;notify(&live,ldata);notify(&live,config);monitorTick();}
 void send(int f,int v){
  UiNetAction a{};a.kind=UiNetKind::VehicleSetting;a.setting_field=f;a.setting_value=v;
- a.session=1;a.source_mode=ldata[4];a.lamp_choice=a.source_mode?0:1;
+ a.session=1;a.source_imperial=bool(ldata[22]&64);a.source_mode=ldata[4];a.lamp_choice=a.source_mode?0:1;
  assert(pure_ble_ui_request(a));submitSetting(req);ui_pending=false;
 }
 int main(int argc,char** argv){
@@ -95,10 +90,10 @@ int main(int argc,char** argv){
         auto ui=pure_ble_ui_snapshot();assert(!ui.basic);++frames;
         if(ui.control_ready)++ordinary;
         if(ui.advanced_ready)++advanced;
-        if(ui.live&&l.frame.mode&&!pure_ble_telemetry().imperial)++normal;
+        if(ui.live&&l.frame.mode)++normal;
     }
     fclose(file);
-    printf("F1 replay: %u frames, ordinary ready on %u, advanced ready on %u, Normal/Sport metric on %u. No setting writes.\n",frames,ordinary,advanced,normal);
+    printf("F1 replay: %u frames, ordinary ready on %u, advanced ready on %u, Normal/Sport on %u. No setting writes.\n",frames,ordinary,advanced,normal);
     assert(advanced>0&&ordinary>=advanced&&advanced<=normal&&writes.empty());return 0;
  }
 
@@ -148,26 +143,36 @@ int main(int argc,char** argv){
  assert(writes.size()==12&&setting_result==12&&!setting_pending);
  onNotify(&live,reply,7,true);step();assert(setting_result==12);
  ++link_generation;send(8,20);assert(writes.size()==12&&!pure_ble_telemetry().extended_live);
- // Exact failure sequence from the owner. A0 present, F1 arrives, A0 disappears.
- auto_session=true;active_view=BleView::Cockpit;monitor_generation=link_generation=1;
- basic[19]=0;basic[6]=0x41;notify(&rx,basic);
- for(int i=0;i<20;i++){notify(&rx,basic);step();}
- assert(client->resets==0&&pure_ble_telemetry().left&&pure_ble_telemetry().extended_live);
- active_view=BleView::Inspect;
+ // The indicator stream may vanish after LIVE starts. Keep polling LIVE on this same link.
+ monitor_generation=link_generation=1;
+ basic[19]=0;
+ for(int i=0;i<60;i++){
+    basic[6]=i%2?0x42:0x82;
+    notify(&rx,basic);step();auto state=pure_ble_telemetry();
+    assert(state.left==bool(i%2)&&state.right!=state.left&&state.extended_live&&state.configuration_valid);
+    assert((state.valid_mask&T_POWER)&&state.power_w>5&&state.power_w<5.2f);
+    assert(pure_ble_ui_snapshot().session==1);
+ }
  for(int i=0;i<30;i++)step();
- assert(client->resets==0&&pure_ble_ui_snapshot().advanced_ready);
- send(4,1);active_view=BleView::Cockpit;
+ assert(!pure_ble_ui_snapshot().basic&&pure_ble_ui_snapshot().advanced_ready);
+ assert(pure_ble_telemetry().valid_mask&T_POWER);
+ Request refresh{};refresh.op=Operation::Signals;refresh.session=1;
+ send(4,1);refreshStream(refresh);assert(cccd.empty());
  for(int i=0;i<51;i++)step();
- assert(!client->resets&&setting_result==8&&last_read==0&&last_request==1);
- monitorTick();assert(client->resets==1&&signals_only&&!pure_ble_telemetry().extended_live);
- for(int i=0;i<80;i++){tick+=100;notify(&rx,basic);monitorTick();}
- assert(client->resets==1&&pure_ble_telemetry().left&&!pure_ble_telemetry().right);
- basic[6]=0x81;notify(&rx,basic);assert(!pure_ble_telemetry().left&&pure_ble_telemetry().right);
- active_view=BleView::Inspect;monitorTick();assert(!signals_only&&extended==2);
- for(int i=0;i<29;i++)step();
- assert(pure_ble_ui_snapshot().advanced_ready&&pure_ble_telemetry().extended_live);
- assert(writes.size()==13);
- puts("PASS: AUTO dual streams, lost A0 during F1, pending write blocks reconnect, recovered left/right, LIVE on demand, no automatic setting retries.");
+ assert(setting_result==8&&last_read==0&&last_request==1);
+ config[6]=25;ldata[22]|=64;
+ for(int i=0;i<30;i++)step();
+ assert(pure_ble_ui_snapshot().advanced_ready);
+ req.session=1;req.field=7;req.value=30;req.source_imperial=false;
+ submitSetting(req);assert(setting_result==3&&writes.size()==13);
+ send(7,30);assert(setting_pending&&writes.back()[7]==30&&(writes.back()[3]&64));
+ for(int i=0;i<51;i++)step();
+ assert(setting_result==8&&last_request==30&&last_read==25);
+ refreshStream(refresh);assert(cccd.size()==1&&cccd[0]==1);
+ notify(&rx,basic);step();
+ assert(pure_ble_telemetry().left&&(pure_ble_telemetry().valid_mask&T_POWER));
+ assert(extended==1&&link_generation==1&&writes.size()==14);
+ puts("PASS: one link, left/right + electrical power, A0 expiry/recovery, no UI reconnect, stale unit veto, 30/25 and 1/0 readbacks.");
  puts("PASS: mock GATT. F1 without A0, fresh motion veto, A0 expiry, signals, telemetry, start, units, profile, ESC match/mismatch, echo, CRC, timeout, session.");
 }
 """

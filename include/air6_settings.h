@@ -14,9 +14,35 @@ inline uint8_t state_byte(uint16_t word){
 // byte; zero has unknown meaning. No validated physical maximum is implied.
 constexpr unsigned limit_byte_max=255;
 inline bool valid_limit_value(unsigned value){return value>=1&&value<=limit_byte_max;}
-inline bool advanced_profile(const zyd_candidate::Frame& c,uint16_t word){
+// The owner's AB01 limits stay 6/15/25 across both unit switches, even
+// when AB00 changes the odometer from 12.7 km to 7.8 mi. Keep wire values
+// in whole km/h. Only the editor and display cross this boundary.
+inline unsigned mph10(unsigned kmh){return (kmh*10000000ULL+804672)/1609344;}
+inline bool parseLimit(const char* text,bool miles,bool esc,uint8_t& wire){
+    if(!text||!*text)return false;
+    unsigned n=0,digits=0;
+    while(*text>='0'&&*text<='9'){
+        if(++digits>3)return false;
+        n=10*n+unsigned(*text++-'0');
+    }
+    if(!digits)return false;
+    if(miles){
+        n*=10;
+        if(*text=='.'){
+            ++text;
+            if(*text<'0'||*text>'9')return false;
+            n+=unsigned(*text++-'0');
+        }
+        // Reject out-of-range input even if it would round into range.
+        if(n<mph10(1)||n>mph10(esc?60:limit_byte_max))return false;
+        n=(n*1609344ULL+5000000)/10000000;
+    }
+    if(*text||!valid_limit_value(n)||(esc&&n>60))return false;
+    wire=uint8_t(n);return true;
+}
+inline bool advanced_profile(const zyd_candidate::Frame& c,uint16_t /*word*/){
     if(c.type!=zyd_candidate::Frame::Type::Configuration||c.config_flags!=0x0100||
-       c.cruise_limit!=3||(word&0x0040))return false;
+       c.cruise_limit!=3)return false;
     for(unsigned i=0;i<3;i++)if(!valid_limit_value(c.mode_limits[i]))return false;
     return true;
 }

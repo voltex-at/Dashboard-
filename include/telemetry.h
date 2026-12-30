@@ -22,7 +22,7 @@ struct Telemetry {
   bool lamp_pulsing=false;
   bool configuration_valid=false, boot_flag=false, lock_flag=false, ambient_flag=false;
   uint8_t config_limits[4]={};
-  uint16_t config_flags=0;
+  uint16_t config_flags=0,live_word=0;
 };
 
 // Only a verified protocol decoder may populate production readings.

@@ -20,7 +20,7 @@
 #include "release_version.h"
 #endif
 #ifndef DASHBOARD_VERSION
-#define DASHBOARD_VERSION "0.4.6"
+#define DASHBOARD_VERSION "0.4.7"
 #endif
 constexpr const char* BOARD_ID="waveshare_s3_lcd35_v2";
 Preferences prefs;
@@ -289,7 +289,6 @@ void loop(){
       if(input.length()<240)input+=c;else {overflow=true;input="";}
     }
   }
-  pure_ble_view(demo?BleView::Cockpit:ui_ble_view());
   pure_ble_tick();
   nfc_tick();
   const uint32_t now=millis();

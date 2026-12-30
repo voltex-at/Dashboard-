@@ -1,3 +1,5 @@
+#include <cstdio>
+#include <initializer_list>
 #include "air6_settings.h"
 #include <cassert>
 int main(){
@@ -59,7 +61,25 @@ int main(){
     l.frame.control_word|=0x20;l.stamp=c.stamp=280;
     assert(confirmed(cmd,l,c,7,270,290,Field::BootMode));
     l.frame.control_word|=0x40;
-    assert(!encode(l,c,7,290,Field::Limit3,25,cmd));
+    assert(encode(l,c,7,290,Field::Limit3,25,cmd)&&cmd.bytes[7]==25&&(cmd.bytes[3]&64));
+    assert(encode(l,c,7,290,Field::BootMode,0,cmd)&&(cmd.bytes[3]&64));
+    uint8_t wire=0;
+    for(unsigned i=1;i<=255;++i){
+        char input[32];unsigned v=mph10(i);
+        snprintf(input,sizeof(input),"%u.%u",v/10,v%10);
+        assert(parseLimit(input,true,false,wire)&&wire==i);
+        assert(parseLimit(input,true,true,wire)==(i<=60));
+        snprintf(input,sizeof(input),"%u",i);
+        assert(parseLimit(input,false,false,wire)&&wire==i);
+    }
+    for(const char* x:{"","-1","1.","0","158.5","0.1","1..2","1.12","9999"," 1","1e2"})
+        assert(!parseLimit(x,true,false,wire));
+    assert(!parseLimit("37.4",true,true,wire)&&!parseLimit("12.4",false,false,wire));
+    assert(parseLimit("12.4",true,false,wire)&&wire==20);
+    assert(parseLimit("15",true,false,wire)&&wire==24);
+    assert(parseLimit("18.6",true,false,wire)&&wire==30);
+    puts("PASS: mph and km/h, 255 profile values, 60 ESC conversions, bounds and unit preservation");
+
     l.frame.control_word&=~0x40;l.frame.speed_word_b=1;
     assert(!encode(l,c,7,290,Field::Limit3,25,cmd));
     l.frame.speed_word_b=0;l.parked=l.stable_stop=true;l.stamp=c.stamp=300;

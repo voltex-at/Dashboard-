@@ -131,6 +131,16 @@ int main(int argc,char**argv){
     menu();click(d,340,276);save(out+"/vehicle-live.ppm");
     t.configuration_valid=true;t.config_flags=0x0100;t.config_limits[0]=3;t.config_limits[1]=6;t.config_limits[2]=15;t.config_limits[3]=25;ui_update(t);
     click(d,378,281);save(out+"/advanced-live.ppm");assert(has_label(lv_screen_active(),"25"));
+    t.imperial=true;ui_update(t);shot("mph-advanced");
+    assert(has_label(lv_screen_active(),"15.5"));
+    click(d,390,228);click(d,247,274);click(d,247,82);click(d,336,82);click(d,160,151);click(d,247,146);
+    shot("mph-editor");click(d,100,239);shot("mph-review");
+    assert(has_label(lv_screen_active(),"20 km/h"));
+    click(d,340,286);
+    assert(ui_take_net_action(a)&&a.kind==UiNetKind::VehicleSetting&&a.setting_field==7&&a.setting_value==20&&a.source_imperial);
+    ui_set_networks(b,w);frame(d);
+    click(d,390,228);t.imperial=false;ui_update(t);frame(d);
+    assert(has_label(lv_screen_active(),"25")&&!ui_take_net_action(a));
     // Reproduce photographed state: extended live and config, no basic A0.
     b.live=b.config=true;b.block=WriteBlock::Standstill;b.control_ready=b.advanced_ready=false;
     ui_set_networks(b,w);shot("advanced-no-a0");
@@ -231,9 +241,9 @@ int main(int argc,char**argv){
     click(d,100,239);assert(has_label(lv_screen_active(),"20 km/h")&&!ui_take_net_action(a));
     shot("esc-review");click(d,340,286);
     assert(ui_take_net_action(a)&&a.setting_field==8&&a.setting_value==20&&a.session==11&&!ui_take_net_action(a));
-    assert(ui_ble_view()==BleView::Inspect);
+
     b.setting_result=8;b.last_field=7;b.last_read=25;b.last_request=20;ui_set_networks(b,w);shot("limit-readback");
-    assert(has_label(lv_screen_active(),"Speed limit 3 · requested 20 · read 25"));
+    assert(has_label(lv_screen_active(),"Speed limit 3 · requested 20 · read 25 km/h"));
     b.last_field=4;b.last_read=0;b.last_request=1;ui_set_networks(b,w);shot("start-readback");
     assert(has_label(lv_screen_active(),"Kickstart · requested 1 · read 0"));
     b.setting_result=5;ui_set_networks(b,w);shot("esc-reply");
@@ -275,13 +285,13 @@ int main(int argc,char**argv){
     assert(ui_take_net_action(a)&&a.kind==UiNetKind::BleConnect&&a.address_type==1&&strcmp(a.address,"02:01:02:03:04:05")==0);
     b.connected=true;b.saved=true;b.monitor_state=3;ui_set_networks(b,w);t.valid_mask=0;t.extended_live=false;ui_update(t);shot("ble-linked");click(d,370,92);assert(ui_take_net_action(a)&&a.kind==UiNetKind::BleMonitorRetry);click(d,110,282);assert(ui_take_net_action(a)&&a.kind==UiNetKind::BleSignals);
     b.live=b.config=true;b.signal_trace=SignalTrace::BeforeF1;ui_set_networks(b,w);shot("ble-a0-before");
-    assert(has_label(lv_screen_active(),"Signals resume in cockpit"));
+    assert(has_label(lv_screen_active(),"A0 stopped after F1"));
     b.signal_trace=SignalTrace::Silent;ui_set_networks(b,w);shot("ble-silent");
     assert(has_label(lv_screen_active(),"No FFF2 packets"));
     b.live=b.config=false;
-    b.signals_only=b.basic=true;ui_set_networks(b,w);shot("ble-auto");assert(has_label(lv_screen_active(),"Test LIVE")&&has_label(lv_screen_active(),"AUTO"));
+    b.basic=true;ui_set_networks(b,w);shot("ble-basic");assert(has_label(lv_screen_active(),"Refresh signals"));
     click(d,110,282);assert(ui_take_net_action(a)&&a.kind==UiNetKind::BleSignals);
-    b.signals_only=b.basic=false;ui_set_networks(b,w);frame(d);
+    b.basic=false;ui_set_networks(b,w);frame(d);
     click(d,350,285);assert(ui_take_net_action(a)&&a.kind==UiNetKind::BleDisconnect);
     b.connected=false;b.monitor_state=0;b.phase=UiRadioPhase::Idle;b.lost=true;
     ui_update(Telemetry{});ui_set_networks(b,w);shot("ble-lost");back();click(d,339,110);shot("wifi-idle");click(d,400,85);assert(ui_take_net_action(a)&&a.kind==UiNetKind::WifiScan);click(d,90,263);

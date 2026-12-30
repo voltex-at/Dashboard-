@@ -48,6 +48,7 @@ inline void apply(const Sample& s,Telemetry& t,uint32_t generation,uint32_t now)
     if(!t.connected||!fresh(s,generation,now)||s.frame.type!=zyd_candidate::Frame::Type::Live)return;
     const auto& f=s.frame;
     t.extended_live=true;
+    t.live_word=f.control_word;
     t.boot_flag=(f.control_word&0x0020)!=0;
     t.lock_flag=(f.control_word&0x0800)!=0;
     t.ambient_flag=(f.control_word&0x8000)!=0;

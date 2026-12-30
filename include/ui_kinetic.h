@@ -16,4 +16,3 @@ bool ui_take_net_action(UiNetAction& action);
 void ui_set_nfc(const UiNfcSnapshot& nfc);
 
 bool ui_radio_menu_active();
-BleView ui_ble_view();

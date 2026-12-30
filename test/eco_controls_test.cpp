@@ -120,14 +120,12 @@ static void replay(const char* path){
     assert(writes==replies&&pulses>0);
 }
 static void checks043(){
-    using air6_channels::Recovery;
-    Recovery r;r.reset(0xffffff00u);
-    assert(!r.due(2243,false,false)&&r.due(2244,false,false));
-    r.renewed(2244);
-    assert(!r.due(7243,false,false)&&!r.due(7244,false,true)&&r.due(7244,false,false));
-    assert(!r.due(8000,true,false)&&r.due(10500,false,false));
-    assert(!Recovery::startExtended(399,true)&&Recovery::startExtended(400,true));
-    assert(!Recovery::startExtended(1799,false)&&Recovery::startExtended(1800,false));
+    using air6_channels::Session;
+    Session r;
+    assert(!r.needPolling(749,false)&&!r.needPolling(800,true));
+    assert(r.needPolling(815,false)&&r.needPolling(1650,true));
+    assert(!Session::startExtended(399,true)&&Session::startExtended(400,true));
+    assert(!Session::startExtended(1799,false)&&Session::startExtended(1800,false));
     auto l=sample(Type::Live),c=sample(Type::Configuration);
     c.frame.config_flags=0x100;c.frame.cruise_limit=3;
     c.frame.mode_limits[0]=6;c.frame.mode_limits[1]=15;c.frame.mode_limits[2]=25;
@@ -151,7 +149,7 @@ static void checks043(){
     }
     l.frame.speed_word_a=1;l.stamp=2700;h.observe(l);
     assert(!parkedFor(Field::BootMode,false,l,c,7,2700));
-    puts("PASS: FFF2 recovery, units in each mode, stationary fallback, motion and stale vetoes");
+    puts("PASS: one session, units in each mode, stationary fallback, motion and stale vetoes");
 }
 int main(int argc,char** argv){
     checks043();
