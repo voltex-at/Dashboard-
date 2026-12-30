@@ -1,4 +1,6 @@
 #include "ota.h"
+#include "boot_guard.h"
+#include <atomic>
 
 #include <Arduino.h>
 #include <ArduinoJson.h>
@@ -38,6 +40,7 @@ struct Manifest {
 enum Command : uint8_t { None, Check, Install };
 portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED;
 TaskHandle_t worker = nullptr;
+std::atomic<uint32_t> workerPulse{0};
 OtaStatus state;
 Command requested = None;
 Manifest candidate;
@@ -351,7 +354,8 @@ void installUpdate() {
 
 void workerLoop(void*) {
     for (;;) {
-        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+        workerPulse.store(millis());
+        if(!ulTaskNotifyTake(pdTRUE,boot_guard_pending()?pdMS_TO_TICKS(100):portMAX_DELAY))continue;
         portENTER_CRITICAL(&lock);
         Command command = requested;
         requested = None;
@@ -361,6 +365,11 @@ void workerLoop(void*) {
     }
 }
 } // namespace
+
+bool ota_worker_ready(){
+    const auto t=workerPulse.load();
+    return t&&uint32_t(millis()-t)<=500;
+}
 
 bool ota_init(const char* runningVersion, const char* boardId,
               const char* caPem, const char* signingPublicKeyPem) {

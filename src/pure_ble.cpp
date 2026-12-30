@@ -1,4 +1,6 @@
 #include "pure_ble.h"
+#include "frame_trace.h"
+#include <nvs.h>
 #include "capture.h"
 #include "zyd_candidate_rx.h"
 #include "air6_f1f2.h"
@@ -41,7 +43,7 @@ struct Request {
     bool ui;
     uint8_t field,value,lamp_choice,source_mode;
     bool source_imperial;
-    uint32_t session;
+    uint32_t session,initial_limits;
 };
 struct Log {
     char line[384];
@@ -72,6 +74,7 @@ std::atomic<uint32_t> candidate_generation{0};
 BLEClient* client = nullptr; // worker-owned; reused throughout the session.
 std::map<std::string, BLERemoteService*>* discovered_services = nullptr;
 bool radio_initialized = false;
+std::atomic<uint32_t> workerPulse{0};
 std::atomic<uint8_t> monitor_state{0}; // 0 off, 1 starting, 2 extended, 3 no reply
 std::atomic<uint8_t> setting_result{0};
 BLERemoteCharacteristic* monitor_tx=nullptr; // worker only
@@ -86,6 +89,51 @@ std::atomic<uint32_t> esc_ticket{0};
 uint16_t esc_serial=0;
 constexpr uint32_t replyMask=0xf0000000u;
 
+// A disconnect can run inside writeValue(). Once the link is lost,
+// neither a late readback nor a transport error can replace Unknown.
+void finishSetting(uint8_t result){
+    uint8_t expected=uint8_t(air6_settings::Result::Waiting);
+    setting_result.compare_exchange_strong(expected,result);
+}
+void clearLinkResult(){
+    using air6_settings::Result;
+    uint8_t old=setting_result.load();
+    while(old!=uint8_t(Result::Unknown)){
+        const auto next=old==uint8_t(Result::Waiting)?Result::Unknown:Result::Idle;
+        if(setting_result.compare_exchange_weak(old,uint8_t(next)))break;
+    }
+}
+
+// Single producer for initial AB01, persistence only on the BLE worker.
+std::atomic<uint32_t> firstSeen{0},savedLimits{0};
+char limitKey[14]{};
+bool limitAttempted=false;
+uint32_t limitSession=0;
+void bindLimits(const char* addr,unsigned type,uint32_t g){
+    limitSession=limit_backup::peerKey(addr,type,limitKey)?g:0;
+    firstSeen.store(0);savedLimits.store(0);limitAttempted=false;
+}
+void persistLimits(){
+    const uint32_t candidate=firstSeen.load();
+    if(limitAttempted||!candidate||!limitSession||limitSession!=link_generation.load())return;
+    limitAttempted=true;
+    nvs_handle_t handle;
+    if(nvs_open("db_limits",NVS_READWRITE,&handle)!=ESP_OK)return;
+    uint32_t value=0;
+    auto rc=nvs_get_u32(handle,limitKey,&value);
+    if(rc==ESP_ERR_NVS_NOT_FOUND){
+        rc=nvs_set_u32(handle,limitKey,candidate);
+        if(rc==ESP_OK)rc=nvs_commit(handle);
+        if(rc==ESP_OK)rc=nvs_get_u32(handle,limitKey,&value);
+        if(rc==ESP_OK&&value!=candidate)rc=ESP_FAIL;
+    }
+    nvs_close(handle);
+    uint8_t verified[3];
+    if(rc==ESP_OK&&limit_backup::unpack(value,verified)&&limitSession==link_generation.load())
+        savedLimits.store(value);
+}
+std::atomic<uint32_t> traceTicket{0},traceGeneration{0},traceStamp{0};
+uint32_t traceSerial=0;
 char target[18] = {};
 esp_ble_addr_type_t target_type = BLE_ADDR_TYPE_PUBLIC;
 
@@ -129,8 +177,8 @@ class ClientCallbacks final : public BLEClientCallbacks {
         link_up.store(true);
     }
     void onDisconnect(BLEClient*) override {
-        link_up.store(false);esc_ticket.store(0);
-        monitor_state.store(0);setting_result.store(0);
+        link_up.store(false);esc_ticket.store(0);traceTicket.store(0);savedLimits.store(0);
+        monitor_state.store(0);clearLinkResult();
         ++link_generation;
         candidate_enabled.store(false);
         ++candidate_generation;
@@ -139,12 +187,27 @@ class ClientCallbacks final : public BLEClientCallbacks {
 };
 ClientCallbacks client_callbacks;
 
+void traceResponse(const zyd_candidate::Frame& f,uint32_t g,uint32_t ms){
+    auto token=traceTicket.load();
+    const uint32_t flag=f.raw[1]?2u:1u;
+    if(!(token&flag)||traceGeneration.load()!=g||uint32_t(ms-traceStamp.load())>5000)return;
+    if(!traceTicket.compare_exchange_strong(token,token&~flag))return;
+    char hex[51];frameHex(f.raw,25,hex);
+    logf("BLE SET RX id=%lu session=%lu t_ms=%lu AB0%u hex=%s",
+         (unsigned long)(token>>2),(unsigned long)g,(unsigned long)ms,unsigned(f.raw[1]),hex);
+}
 void printCandidate(const zyd_candidate::Frame& f, void* context) {
     const uint32_t generation=*static_cast<uint32_t*>(context);
     if(!link_up.load()||generation!=link_generation.load())return;
     air6_f1f2::Sample sample{};
     gotF1.store(true);
     sample.frame=f;sample.generation=generation;sample.stamp=millis();sample.valid=true;
+    traceFrame(f.raw,generation,sample.stamp);
+    traceResponse(f,generation,sample.stamp);
+    if(air6_settings::advanced_profile(f,0)){
+        uint32_t empty=0;
+        firstSeen.compare_exchange_strong(empty,limit_backup::pack(f.mode_limits));
+    }
     static air6_f1f2::History history; // BLE callback thread only
     history.observe(sample);
     auto q=f.type==zyd_candidate::Frame::Type::Live?f1_live:f1_config;
@@ -187,7 +250,14 @@ void onNotify(BLERemoteCharacteristic* characteristic, uint8_t* data,
             if(!link_up.load()||generation!=link_generation.load())return;
             air6_rx::Sample sample{};
             air6_rx::BatterySample battery{};
-            if(air6_rx::parse(frame,25,sample,generation,stamp)){++framesA0;if(gotF1.load())a0AfterF1.store(true);xQueueOverwrite(air6_snapshot,&sample);}
+            if(air6_rx::parse(frame,25,sample,generation,stamp)){
+                static air6_rx::StopHistory stops; // Serial BLE callback
+                stops.observe(sample);
+                traceFrame(frame,generation,stamp);
+                ++framesA0;
+                if(gotF1.load())a0AfterF1.store(true);
+                xQueueOverwrite(air6_snapshot,&sample);
+            }
             else if(air6_rx::parse_battery(frame,25,battery,generation,stamp)){++framesA1;xQueueOverwrite(air6_battery_snapshot,&battery);}
         });
     }
@@ -209,7 +279,11 @@ void onNotify(BLERemoteCharacteristic* characteristic, uint8_t* data,
     static zyd_candidate::Stream candidate;
     static uint32_t seen_generation = 0;
     uint32_t current_generation = candidate_generation.load();
-    if (seen_generation != current_generation) {
+    // A reply must start after dispatch. Drop any pre-write partial AB frame.
+    static uint32_t previousTx=0;
+    const auto txId=traceTicket.load()>>2;
+    if (seen_generation != current_generation || previousTx!=txId) {
+        previousTx=txId;
         candidate.reset();
         seen_generation = current_generation;
     }
@@ -336,7 +410,7 @@ void connect() {
     // session cache so the first GATT operation does a fresh discovery.
     discovered_services = nullptr;
     peer_units.store(-1);starting_extended=false;stream={};
-    monitor_tx=nullptr;monitor_state.store(0);setting_pending=false;setting_result.store(0);
+    monitor_tx=nullptr;monitor_state.store(0);setting_pending=false;clearLinkResult();
     logf("BLE CONNECT %s addr_type=%u", target, static_cast<unsigned int>(target_type));
     if (!client->connect(BLEAddress(std::string(target)), target_type)) {
         link_up.store(false);esc_ticket.store(0);
@@ -350,6 +424,7 @@ void connect() {
     // Standard CCCD enable; no application command. Manual subscribe remains
     // available for a known owner-selected device absent from the scan cache.
     if(targetWasScannedZyd()){
+        bindLimits(target,unsigned(target_type),link_generation.load());
         Request live{};live.op=Operation::Subscribe;
         strlcpy(live.first,"fff0",sizeof(live.first));strlcpy(live.second,"fff2",sizeof(live.second));
         // Original 0.2.6 subscription and default MTU negotiation first.
@@ -496,6 +571,16 @@ bool monitorWrite(uint8_t* data,size_t n){
     if(!connected()||!monitor_tx||monitor_generation!=link_generation.load())return false;
     const bool respond=((n==10||n==15)&&monitor_tx->canWrite())||!monitor_tx->canWriteNoResponse();
     if(respond&&!monitor_tx->canWrite())return false;
+    if(n==10||n==15){
+        char hex[51];frameHex(data,n,hex);
+        traceTicket.store(0);
+        traceGeneration.store(monitor_generation);
+        setting_sent=millis();traceStamp.store(setting_sent);
+        const uint32_t id=(++traceSerial)&0x3fffffffU;
+        traceTicket.store((id<<2)|3u);
+        logf("BLE SET TX id=%lu session=%lu t_ms=%lu hex=%s",
+            (unsigned long)id,(unsigned long)monitor_generation,(unsigned long)setting_sent,hex);
+    }
     monitor_tx->writeValue(data,n,respond);
     return connected();
 }
@@ -558,8 +643,10 @@ void refreshStream(const Request& req){
 }
 void monitorTick(){
     if(!connected()||monitor_generation!=link_generation.load()){
+        if(setting_pending)finishSetting(uint8_t(air6_settings::Result::Unknown));
         monitor_tx=nullptr;setting_pending=false;return;
     }
+    persistLimits();
     if(starting_extended){
         air6_rx::Sample a{};
         if(air6_snapshot)xQueuePeek(air6_snapshot,&a,0);
@@ -583,17 +670,17 @@ void monitorTick(){
         if(code||elapsed){
             const uint8_t result=elapsed?uint8_t(air6_settings::Result::EscTimeout):code;
             esc_ticket.store(0);setting_pending=false;
-            setting_result.store(result);
+            finishSetting(result);
             logf("BLE ESC response=%u (5 match, 6 mismatch, 7 exception, 12 timeout), no retry",unsigned(result));
         }
     }else if(setting_pending){
         if(full&&air6_settings::confirmed(setting_command,l,c,monitor_generation,setting_sent,now,setting_field)){
-            setting_pending=false;setting_result.store(uint8_t(air6_settings::Result::Confirmed));logf("BLE setting confirmed by fresh reply");
+            setting_pending=false;finishSetting(uint8_t(air6_settings::Result::Confirmed));logf("BLE setting confirmed by fresh reply");
         }else if(uint32_t(now-setting_sent)>(air6_settings::ordinary(setting_field)?3000u:5000u)){
             const auto outcome=air6_settings::diagnose(setting_field,last_request.load(),l,c,monitor_generation,setting_sent,now);
             const auto seen=air6_settings::observed(setting_field,l,c);
             last_read.store(seen);setting_pending=false;
-            setting_result.store(uint8_t(outcome));
+            finishSetting(uint8_t(outcome));
             logf("BLE outcome=%u field=%u wanted=%u observed=%u control=%04X flags=%04X limits=%u/%u/%u",
                  unsigned(outcome),unsigned(setting_field),unsigned(last_request.load()),unsigned(seen),
                  unsigned(l.frame.control_word),unsigned(c.frame.config_flags),unsigned(c.frame.mode_limits[0]),
@@ -615,17 +702,22 @@ void submitSetting(const Request& req){
     const auto field=static_cast<air6_settings::Field>(req.field);
     air6_f1f2::Sample l{},c{};air6_settings::Command cmd{};
     air6_rx::Sample a{};
-    if(air6_snapshot)xQueuePeek(air6_snapshot,&a,0);
     const bool full=readMonitor(l,c);
+    if(air6_snapshot)xQueuePeek(air6_snapshot,&a,0);
     const auto now=millis();
-    const bool basic=air6_rx::fresh(a,link_up.load(),monitor_generation,now);
-    const bool moving=basic&&(a.motion_raw||a.display_speed);
-    const bool parked=air6_settings::parkedFor(field,moving,l,c,monitor_generation,now);
-    if(!monitor_tx||!full||!parked||monitor_state.load()!=2||req.session!=monitor_generation||
+    const bool parked=air6_settings::parkedFor(field,a,l,c,monitor_generation,now);
+    const auto initial=savedLimits.load();
+    const bool restoringLimits=field==air6_settings::Field::Restore;
+    const bool profile=field>=air6_settings::Field::Limit1&&field<=air6_settings::Field::Limit3;
+    if(((restoringLimits||profile)&&(!initial||limitSession!=req.session))||
+       (restoringLimits&&req.initial_limits!=initial)||
+       !monitor_tx||!full||!parked||monitor_state.load()!=2||req.session!=monitor_generation||
        l.frame.mode!=req.source_mode||
        (!air6_settings::ordinary(field)&&bool(l.frame.control_word&0x40)!=req.source_imperial)||
-       !air6_settings::encode(l,c,monitor_generation,now,field,req.value,cmd,req.lamp_choice)){
-        setting_result.store(uint8_t(air6_settings::Result::Rejected));logf("BLE setting rejected: check session, motion, mode and LIVE");return;
+       !air6_settings::encode(l,c,monitor_generation,now,field,req.value,cmd,req.lamp_choice,initial)){
+        if(setting_result.load()!=uint8_t(air6_settings::Result::Unknown))
+            setting_result.store(uint8_t(air6_settings::Result::Rejected));
+        logf("BLE setting rejected: check session, A0, motion, mode and LIVE");return;
     }
     setting_result.store(uint8_t(air6_settings::Result::Waiting));
     setting_sent=millis();setting_field=field;setting_command=cmd;
@@ -638,16 +730,29 @@ void submitSetting(const Request& req){
     logf("BLE request t_ms=%lu session=%lu field=%u value=%u imperial=%d",
         (unsigned long)setting_sent,(unsigned long)monitor_generation,unsigned(req.field),
         unsigned(req.value),int(req.source_imperial));
+    // Recheck the latest motion sample at dispatch, after logging.
+    air6_f1f2::Sample lastLive{},lastConfig{};
+    if(!readMonitor(lastLive,lastConfig)||lastLive.frame.control_word!=l.frame.control_word||
+       lastLive.frame.mode!=l.frame.mode||lastConfig.frame.config_flags!=c.frame.config_flags||
+       lastConfig.frame.cruise_limit!=c.frame.cruise_limit||
+       memcmp(lastConfig.frame.mode_limits,c.frame.mode_limits,3)||
+       !air6_snapshot||xQueuePeek(air6_snapshot,&a,0)!=pdTRUE||
+       !air6_settings::parkedFor(field,a,lastLive,lastConfig,monitor_generation,millis())){
+        esc_ticket.store(0);
+        finishSetting(uint8_t(air6_settings::Result::Rejected));
+        return;
+    }
     setting_pending=monitorWrite(cmd.bytes,cmd.size);
     // Keep an immediately due heartbeat from overtaking a configuration write.
     monitor_last=millis();
     if(!setting_pending)esc_ticket.store(0);
     logf("BLE setting field=%u value=%u write=%s",unsigned(req.field),unsigned(req.value),setting_pending?"requested":"failed");
-    if(!setting_pending)setting_result.store(uint8_t(air6_settings::Result::Rejected));
+    if(!setting_pending)finishSetting(uint8_t(air6_settings::Result::Unknown));
 }
 void runWorker(void*) {
     Request req{};
     while (true) {
+        workerPulse.store(millis());
         if (xQueueReceive(requests, &req, pdMS_TO_TICKS(50)) != pdTRUE) {monitorTick();continue;}
         switch (req.op) {
         case Operation::Scan: scan(); break;
@@ -740,7 +845,7 @@ void help() {
     Serial.println("  ble gatt | ble readall | ble read <service> <char> | ble subscribe <service> <char>");
     Serial.println("  ble decode on|off (F1F2 extended telemetry)");
     Serial.println("  ble disconnect | ble clear | ble status | ble help");
-    Serial.println("BLE monitor and guarded factory settings on the selected device; ESC limit experimental, requires stationary F1 and a known profile.");
+    Serial.println("BLE monitor and guarded factory settings on the selected device; writes require stable fresh A0 and F1. ESC is experimental.");
 }
 
 bool enqueue(const Request& req) {
@@ -753,6 +858,11 @@ bool enqueue(const Request& req) {
     return true;
 }
 } // namespace
+
+bool pure_ble_worker_ready(){
+    const auto t=workerPulse.load();
+    return t&&uint32_t(millis()-t)<=500;
+}
 
 void pure_ble_begin() {
     if (requests) return;
@@ -862,7 +972,7 @@ UiBleSnapshot pure_ble_ui_snapshot(){
     if(air6_snapshot)xQueuePeek(air6_snapshot,&a,0);
     if(f1_live)xQueuePeek(f1_live,&l,0);
     if(f1_config)xQueuePeek(f1_config,&c,0);
-    out.session=g;
+    out.session=g;out.initial_limits=out.connected?savedLimits.load():0;
     if(out.setting_result>=8){out.last_field=last_field.load();out.last_request=last_request.load();out.last_read=last_read.load();}
     out.restoring=restoring.load();
     const auto stamp=millis();
@@ -880,17 +990,19 @@ UiBleSnapshot pure_ble_ui_snapshot(){
     out.lamp_hint=out.live?l.lamp_hint:0;
     const bool moving=out.basic&&(a.motion_raw||a.display_speed);
     if(out.setting_result==1)out.block=WriteBlock::Pending;
+    else if(out.connected&&(!out.basic||uint32_t(stamp-a.stamp)>air6_rx::kStopGapMs))out.block=WriteBlock::MissingA0;
     else if(!out.live)out.block=WriteBlock::Live;
     else if(!out.config)out.block=WriteBlock::Config;
     else if(moving||l.frame.speed_word_a||l.frame.speed_word_b)out.block=WriteBlock::Motion;
+    else if(!air6_rx::stopped(a,g,stamp))out.block=WriteBlock::Basic;
     else if(!air6_settings::advanced_profile(c.frame,0))out.block=WriteBlock::Profile;
-    else if(!air6_settings::parkedFor(air6_settings::Field::Units,moving,l,c,g,stamp))out.block=WriteBlock::Standstill;
+    else if(!air6_settings::parkedFor(air6_settings::Field::Units,a,l,c,g,stamp))out.block=WriteBlock::Standstill;
     else if(out.monitor_state!=2||g!=link_generation.load())out.block=WriteBlock::Monitor;
     else if(!air6_settings::modeMatches(l.frame))out.block=WriteBlock::Conflict;
     else{
         out.control_ready=true;
         if(!l.frame.mode)out.block=WriteBlock::Mode;
-        else if(!air6_settings::parkedFor(air6_settings::Field::BootMode,moving,l,c,g,stamp))out.block=WriteBlock::Standstill;
+        else if(!air6_settings::parkedFor(air6_settings::Field::BootMode,a,l,c,g,stamp))out.block=WriteBlock::Standstill;
         else{
             out.advanced_ready=air6_settings::advanced_profile(c.frame,l.frame.control_word);
             if(!out.advanced_ready)out.block=WriteBlock::Profile;
@@ -906,7 +1018,7 @@ bool pure_ble_ui_request(const UiNetAction& action){
       case UiNetKind::BleDisconnect:req.op=Operation::Disconnect;break;
       case UiNetKind::BleSignals:req.op=Operation::Signals;req.session=action.session;break;
       case UiNetKind::BleMonitorRetry:req.op=Operation::MonitorRetry;req.session=action.session;break;
-      case UiNetKind::VehicleSetting:req.op=Operation::Setting;req.field=action.setting_field;req.value=action.setting_value;
+      case UiNetKind::VehicleSetting:req.op=Operation::Setting;req.initial_limits=action.initial_limits;req.field=action.setting_field;req.value=action.setting_value;
         req.session=action.session;req.source_mode=action.source_mode;req.source_imperial=action.source_imperial;req.lamp_choice=action.lamp_choice;break;
       case UiNetKind::BleConnect:
         if(!validAddress(String(action.address))||action.address_type>3)return false;
@@ -923,17 +1035,19 @@ Telemetry pure_ble_telemetry(){
     if(air6_snapshot)xQueuePeek(air6_snapshot,&sample,0);
     air6_rx::BatterySample battery{};
     if(air6_battery_snapshot)xQueuePeek(air6_battery_snapshot,&battery,0);
+    air6_f1f2::Sample extended{},config{};
+    const bool hasLive=candidate_enabled.load()&&f1_live&&xQueuePeek(f1_live,&extended,0)==pdTRUE;
+    const bool hasConfig=hasLive&&f1_config&&xQueuePeek(f1_config,&config,0)==pdTRUE;
+    // Read the clock after all queues to avoid unsigned underflow on a new sample.
     const bool connected=link_up.load()&&generation==link_generation.load();
     const uint32_t now=millis();
     auto t=air6_rx::snapshot(sample,connected,generation,now);
     air6_rx::apply_battery(battery,t,generation,now);
     int known=peer_units.load();
     if(connected&&(t.valid_mask&T_SPEED)&&known>=0){t.valid_mask|=T_UNITS;t.imperial=known!=0;}
-    air6_f1f2::Sample extended{};
-    if(candidate_enabled.load()&&f1_live&&xQueuePeek(f1_live,&extended,0)==pdTRUE){
+    if(hasLive){
         air6_f1f2::apply(extended,t,generation,now);
-        air6_f1f2::Sample config{};
-        if(f1_config&&xQueuePeek(f1_config,&config,0)==pdTRUE)
+        if(hasConfig)
             air6_f1f2::apply_config(config,extended,t,generation,now);
     }
     if(!link_up.load()||generation!=link_generation.load())return Telemetry{};

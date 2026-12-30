@@ -41,6 +41,9 @@ jobs:
           python - <<'PY'
           import json, os, re, pathlib
           version = os.environ['VERSION']
+          source = pathlib.Path('src/main.cpp').read_text()
+          if '#define DASHBOARD_VERSION '+json.dumps(version) not in source.splitlines():
+              raise SystemExit('Requested release does not match the checked-out source version')
           if not re.fullmatch(r'(?:0|[1-9][0-9]{0,4})\.(?:0|[1-9][0-9]{0,4})\.(?:0|[1-9][0-9]{0,4})',version):
               raise SystemExit('Invalid numeric version')
           key = os.environ['SIGNING_KEY']
@@ -74,6 +77,8 @@ jobs:
       - run: g++ -std=c++11 -Wall -Wextra -Werror -Iinclude test/air6_settings_test.cpp -o /tmp/settings && /tmp/settings
       - run: g++ -std=c++11 -Wall -Wextra -Werror -Iinclude test/eco_controls_test.cpp -o /tmp/eco && /tmp/eco
       - run: python test/ble_worker_test.py
+      - run: python test/boot_guard_test.py
+      - run: python test/frame_trace_test.py
       - run: pio run -e waveshare_s3_lcd35_v2
       - run: python scripts/verify_memory_layout.py
       - run: python scripts/verify_ota_target.py --network

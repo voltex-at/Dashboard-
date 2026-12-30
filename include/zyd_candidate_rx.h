@@ -10,6 +10,7 @@ namespace zyd_candidate {
 constexpr size_t kFrameBytes = 25;
 
 struct Frame {
+    uint8_t raw[kFrameBytes]{};
     enum class Type : uint8_t { Live, Configuration };
     Type type = Type::Live;
     uint8_t charge_percent = 0;
@@ -80,6 +81,7 @@ inline bool parse(const uint8_t* data, size_t size, Frame& out) {
         for (size_t n = 0; n < 3; ++n) result.mode_limits[n] = data[4 + n];
         result.config_flags = readBe16(data + 10);
     }
+    std::memcpy(result.raw,data,kFrameBytes);
     out = result;
     return true;
 }

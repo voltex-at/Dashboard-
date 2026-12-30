@@ -1,6 +1,6 @@
-# Dashboardy Velocity 0.4.7 | PURE Air6 Ultra
+# Dashboardy Velocity 0.4.8 | PURE Air6 Ultra
 
-Single-session BLE field test for the secondary cockpit. Read [0.4.7 radio behaviour and test steps](docs/OTA_047.md). Read [OTA installation](docs/OTA_045.md) and [vehicle controls and limitations](docs/DEV_044.md). USB installation is required when upgrading from a DEV build without a trusted public key. This firmware can send explicitly confirmed vehicle settings. It does not update the scooter firmware.
+USB bench candidate. See [0.4.8 controls, diagnostics and hardware checks](docs/DEV_048.md). All vehicle writes require fresh stationary A0 and F1 data with explicit confirmation. Both streams must be tested together on the vehicle. Earlier documentation describes earlier versions. Hardware acceptance is pending.
 
 Target: **Waveshare ESP32-S3-Touch-LCD-3.5 rev 2.0** (not 3.5B). SPI ST7796 320×480 in landscape, FT6336 touch, 16 MB flash, 8 MB PSRAM. LVGL 9.2.2, Arduino-ESP32 2.x, PlatformIO. Velocity, Kinetic PRO (blue/violet), Kinetic SPORT (ice/copper) and independent APEX (asymmetric speed/data tiles) are selectable via the settings gear.
 
@@ -11,10 +11,10 @@ Open Settings → BLE, scan and explicitly select your own scooter. Use the orig
 - Native LVGL cockpit; four layouts / palettes, English–Deutsch–Polski settings and NVS persistence. Locally blinking indicators, provisional speed and fallback SOC are preserved. DEMO is explicitly labeled.
 - CRC-checked FFF2 and F1F2 snapshots are separate and have connection-generation checks and freshness limits. F1F2 extends SOC, voltage, current, calculated power, both temperatures, trip and odometer when available.
 - Optional PN532 NFC reader and local enrollment test (no scooter lock/unlock yet).
-- Normally off Wi-Fi; signed, HTTPS board-specific A/B OTA infrastructure, disabled until trusted CA and signing public key are provisioned.
+- Normally off Wi-Fi; signed, HTTPS board-specific A/B OTA infrastructure, with trusted CAs and a public signing key embedded.
 - CI builds development artifacts and renders native LVGL UI. No automatic stable releases.
 
-Read [0.4.5 acceptance and limitations](docs/OTA_045.md) before installation. The older gateway/connectivity documentation describes the retired research firmware.
+Read [the USB bench notes](docs/DEV_048.md) before installation. The older gateway/connectivity documentation describes the retired research firmware.
 
 ## Build
 Install PlatformIO, then from repository root:
@@ -40,4 +40,4 @@ See [memory diagnostics](docs/MEMORY.md). See [touch diagnostics and calibration
 - `ota check`, `ota status`, `ota install PARKED_POWERED`, `ota reboot PARKED_POWERED`; bench only, trust configuration needed. See OTA document.
 
 ## Current limitations
-See [0.4.5 acceptance and limitations](docs/OTA_045.md). [FFF2 research](docs/AIR6_FFF2.md) describes the earlier verified passive parser. [OTA provisioning](docs/OTA.md) is unchanged; the DEV build must not be presented as a verified release binary.
+See [current acceptance and limitations](docs/DEV_048.md). [FFF2 research](docs/AIR6_FFF2.md) describes the earlier verified passive parser. See [OTA provisioning](docs/OTA.md). The DEV build must not be presented as a verified release binary.

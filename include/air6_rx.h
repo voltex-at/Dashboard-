@@ -15,7 +15,29 @@ struct Sample {
   bool valid=false;
   int16_t motion_raw=0;
   uint8_t display_speed=0;
+  bool stable_stop=false;
 };
+// Shorter lifetime for authorizing control than for displaying a signal.
+// Only a sequence of actual samples can establish standstill.
+constexpr uint32_t kStopGapMs=500;
+class StopHistory {
+  uint32_t session=0,previous=0,since=0;
+  bool zero=false;
+public:
+  void observe(Sample& s){
+    const bool nowZero=s.valid&&!s.motion_raw&&!s.display_speed;
+    if(!zero||!nowZero||session!=s.generation||uint32_t(s.stamp-previous)>kStopGapMs)
+      since=s.stamp;
+    s.stable_stop=nowZero&&uint32_t(s.stamp-since)>=1000;
+    session=s.generation;
+    previous=s.stamp;
+    zero=nowZero;
+  }
+};
+inline bool stopped(const Sample& s,uint32_t generation,uint32_t now){
+  return s.valid&&s.generation==generation&&s.stable_stop&&!s.motion_raw&&!s.display_speed&&
+         uint32_t(now-s.stamp)<=kStopGapMs;
+}
 struct BatterySample {
   uint32_t generation=0,stamp=0;
   uint8_t percent=0;
@@ -30,7 +52,7 @@ inline bool checked(const uint8_t* d,size_t n,uint8_t type){
 inline bool parse(const uint8_t* d,size_t n,Sample& out,uint32_t generation,uint32_t now){
   if(!checked(d,n,0xA0))return false;
   const uint16_t raw=uint16_t((uint16_t(d[18])<<8)|d[19]);
-  out.generation=generation;out.stamp=now;out.flags=d[6];out.valid=true;
+  out.generation=generation;out.stamp=now;out.flags=d[6];out.valid=true;out.stable_stop=false;
   out.motion_raw=int16_t(zyd_candidate::wireSigned16(raw));out.display_speed=d[8];
   return true;
 }

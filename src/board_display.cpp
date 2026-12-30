@@ -19,6 +19,8 @@ void* lvglPool=nullptr;
 uint8_t mapping=0;
 bool trace=false,touch_ready=false,bus_ready=false,pressed=false,holdUntilRelease=false;
 uint8_t vendor=0,chip=0,fw=0;
+bool flushed=false,validTouch=false;
+uint32_t touchStamp=0;
 uint32_t frames=0,errors=0,invalid=0,touches=0,lastPrint=0;
 uint16_t lastRawX=0,lastRawY=0;
 int16_t lastX=0,lastY=0;
@@ -65,6 +67,7 @@ bool init_touch(){
 void flush(lv_display_t* d,const lv_area_t* a,uint8_t* pixels){
   const int w=a->x2-a->x1+1,h=a->y2-a->y1+1;
   gfx->draw16bitRGBBitmap(a->x1,a->y1,reinterpret_cast<uint16_t*>(pixels),w,h);
+  if(lv_display_flush_is_last(d))flushed=true;
   lv_display_flush_ready(d);
 }
 void touch_read(lv_indev_t*,lv_indev_data_t* data){
@@ -72,6 +75,7 @@ void touch_read(lv_indev_t*,lv_indev_data_t* data){
   data->point.x=lastX;data->point.y=lastY;
   data->state=LV_INDEV_STATE_RELEASED;
   uint8_t p[16]{};
+  validTouch=false;
   bool ok=readreg(TOUCH,0,p,sizeof(p),true);
   const uint32_t now=millis();
   if(!ok){
@@ -83,6 +87,7 @@ void touch_read(lv_indev_t*,lv_indev_data_t* data){
   touch_ready=true;++frames;
   const auto s=ft6336_decode(p,sizeof(p));
   if(s.state==TouchFrameState::Released){
+    validTouch=true;touchStamp=now;
     if(pressed&&trace)Serial.println("TOUCH release");
     pressed=false;holdUntilRelease=false;return;
   }
@@ -100,6 +105,7 @@ void touch_read(lv_indev_t*,lv_indev_data_t* data){
     if(trace&&now-lastPrint>=150){Serial.printf("TOUCH raw=(%u,%u) OUT_OF_RANGE map=%u\n",unsigned(s.x),unsigned(s.y),unsigned(mapping));lastPrint=now;}
     return;
   }
+  validTouch=true;touchStamp=now;
   if(holdUntilRelease)return;
   lastX=mapped.x;lastY=mapped.y;
   data->point.x=lastX;data->point.y=lastY;data->state=LV_INDEV_STATE_PRESSED;
@@ -131,6 +137,9 @@ bool board_touch_reinit(){
   pressed=false;holdUntilRelease=true;
   touch_ready=init_touch();return touch_ready;
 }
+bool board_display_healthy(){
+  return flushed&&touch_ready&&validTouch&&uint32_t(millis()-touchStamp)<=500;
+}
 bool board_display_begin(){
   pinMode(BL,OUTPUT);digitalWrite(BL,LOW);
   // The factory Arduino example defaults to 100 kHz on the shared I2C bus.
@@ -151,10 +160,12 @@ bool board_display_begin(){
   lv_init();lv_tick_set_cb(tick_cb);
   char line[180];heap_format(line,sizeof(line),"display_ready");Serial.println(line);
   auto d=lv_display_create(W,H);
+  if(!d)return false;
   lv_display_set_color_format(d,LV_COLOR_FORMAT_RGB565);
   lv_display_set_flush_cb(d,flush);
   lv_display_set_buffers(d,buf,nullptr,W*LINES*sizeof(uint16_t),LV_DISPLAY_RENDER_MODE_PARTIAL);
   auto touch=lv_indev_create();
+  if(!touch)return false;
   lv_indev_set_type(touch,LV_INDEV_TYPE_POINTER);
   lv_indev_set_read_cb(touch,touch_read);
   lv_indev_set_display(touch,d);

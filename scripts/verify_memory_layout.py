@@ -10,3 +10,5 @@ symbols=subprocess.check_output([str(nm),'-S',str(elf)],text=True)
 assert 'dashboard_lvgl_pool_alloc' in symbols, 'Device LVGL pool allocator is not linked'
 assert 'work_mem_int' not in symbols, 'LVGL static internal pool remains linked'
 print('PASS: device LVGL custom pool hook linked; static internal arena absent')
+assert any(line.split()[-2:]==['T','verifyRollbackLater'] for line in symbols.splitlines()), 'Missing strong Arduino rollback deferral'
+print('PASS: strong C verifyRollbackLater hook in target ELF')

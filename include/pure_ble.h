@@ -2,7 +2,7 @@
 #include <Arduino.h>
 #include "telemetry.h"
 
-// Read-only GATT diagnostics. The user must select a target explicitly.
+// GATT diagnostics, telemetry and explicit vehicle settings for the selected peer.
 // Initialization creates a worker; no BLE radio activity starts until a command.
 void pure_ble_begin();
 void pure_ble_tick();
@@ -21,3 +21,4 @@ BleSubmit pure_ble_submit(const String& command);
 #include "ui_connectivity.h"
 UiBleSnapshot pure_ble_ui_snapshot();
 bool pure_ble_ui_request(const UiNetAction& action);
+bool pure_ble_worker_ready();

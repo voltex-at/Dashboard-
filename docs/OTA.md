@@ -1,13 +1,13 @@
 # Dashboardy — OTA
 
-Since 0.4.5, the public trust anchors are also embedded in the Velocity candidate. See [current instructions](OTA_045.md). The following provisioning history applies to earlier builds.
+Since 0.4.5, the public trust anchors are also embedded in the Velocity candidate. See [USB testing and startup checks](DEV_048.md) and [the 0.4.5 instructions](OTA_045.md). The following provisioning history applies to earlier builds.
 
 ## Design
 
 Project pattern follows [Peppiuhr’s releases](https://github.com/voltex-at/Peppiuhr/releases) (separate USB and OTA images, user confirmation) and [the DIY Shelly Remote OTA security design](https://github.com/voltex-at/DIY-Shelly-Remote/blob/main/docs/OTA.md).
 
 - OTA updates the **Dashboardy ESP32 only**, never the Pure scooter/controller/BMS.
-- The firmware checks for updates on request, over Wi-Fi and HTTPS with an explicitly provisioned trusted CA bundle. It rejects HTTP redirects and unrecognized HTTPS asset hosts. GitHub public Releases require no token.
+- The firmware checks for updates on request, over Wi-Fi and HTTPS with an explicitly provisioned trusted CA bundle. It permits up to four redirects and checks HTTPS and the host allowlist on every hop. GitHub public Releases require no token.
 - It accepts a stable, strictly newer numeric version and the exact compiled hardware profile only. The manifest binds repository, version, board, image length, image SHA-256 and exact tag-specific release URL to an ECDSA signature.
 - The trusted release-signing **public** key must be provisioned in firmware. Without a trusted CA and signing key the updater is intentionally disabled. Never use insecure TLS.
 - Check and download run on a worker task, not the LVGL thread. Installation requires a separate explicit confirmation while stopped and on stable power. No automatic reboot or update.

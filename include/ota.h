@@ -27,3 +27,4 @@ bool ota_request_reboot(bool parkedAndPowered);
 // After actual local self-tests; no internet or scooter connection required.
 // A/B is not a guarantee of automatic rollback: inspect the bootloader config.
 bool ota_mark_healthy();
+bool ota_worker_ready();

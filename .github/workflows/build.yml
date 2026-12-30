@@ -29,6 +29,8 @@ jobs:
       - run: g++ -std=c++11 -Wall -Wextra -Werror -Iinclude test/air6_settings_test.cpp -o /tmp/air6_settings_test && /tmp/air6_settings_test
       - run: g++ -std=c++11 -Wall -Wextra -Werror -Iinclude test/eco_controls_test.cpp -o /tmp/eco_controls_test && /tmp/eco_controls_test
       - run: python test/ble_worker_test.py
+      - run: python test/boot_guard_test.py
+      - run: python test/frame_trace_test.py
       - run: pio run -e waveshare_s3_lcd35_v2
       - run: python scripts/verify_memory_layout.py
       - run: python scripts/verify_ota_target.py --network
@@ -36,7 +38,7 @@ jobs:
       - run: bash scripts/render_ui_host.sh dist/ui
       - uses: actions/upload-artifact@v4
         with:
-          name: Dashboardy-0.4.7-OTA-waveshare-s3-35-v2
+          name: Dashboardy-0.4.8-private-waveshare-s3-35-v2
           path: |
             .pio/build/waveshare_s3_lcd35_v2/firmware.bin
             .pio/build/waveshare_s3_lcd35_v2/bootloader.bin
@@ -47,6 +49,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
-          name: Dashboardy-0.4.7-diagnostics-not-for-install
+          name: Dashboardy-0.4.8-diagnostics-not-for-install
           path: dist/ui/*.ppm
           if-no-files-found: ignore

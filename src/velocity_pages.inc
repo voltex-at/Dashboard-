@@ -53,9 +53,11 @@ void bluetooth(){
               default:status=tr("No FFF2 packets","Keine FFF2-Pakete","Brak pakietów FFF2");break;
             }
         }
+        if(b.basic&&b.block==WriteBlock::MissingA0)
+            status=tr("A0 late · writes blocked","A0 zu alt · gesperrt","Stara ramka A0 · blokada zapisu");
         label(net,22,96,262,F12,TEXT,status);
         radio(290,70,173,46,b.restoring?tr("Retrying","Verbinde","Ponawianie"):tr("Retry LIVE","LIVE erneut","Ponów LIVE"),UiNetKind::BleMonitorRetry,!b.basic||!b.live||!b.config,!busy&&b.setting_result!=1);
-        bool valid[]={b.basic,b.live,b.config};
+        bool valid[]={b.basic&&b.block!=WriteBlock::MissingA0,b.live,b.config};
         const char* names[]={tr("FFF2 · Signals","FFF2 · Blinker","FFF2 · Migacze"),"F1F2 · LIVE","F1F2 · Config"};
         for(int i=0;i<3;i++){
             int x=8+i*156;card_bg(x,130,152,69);

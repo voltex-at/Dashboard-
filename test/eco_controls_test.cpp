@@ -88,7 +88,7 @@ static void history(){
     l.frame.mode=0;l.frame.control_word=4;l.stamp+=200;h.observe(l);
     assert(l.lamp_hint==1);
     l.stamp+=651;h.observe(l);assert(!l.parked&&!l.lamp_hint);
-    puts("PASS: pulse recognition, no transient lamp latch, gaps, session, motion, F1 fallback");
+    puts("PASS: pulse recognition, no transient lamp latch, gaps, session, motion, F1 telemetry");
 }
 // Optional local replay of the owner's filtered trace. No raw device log in git.
 static void replay(const char* path){
@@ -130,14 +130,17 @@ static void checks043(){
     c.frame.config_flags=0x100;c.frame.cruise_limit=3;
     c.frame.mode_limits[0]=6;c.frame.mode_limits[1]=15;c.frame.mode_limits[2]=25;
     History h;Command cmd{};
+    air6_rx::Sample a{};
+    air6_rx::StopHistory stops;
+    a.generation=7;a.valid=true;
     for(int i=0;i<=25;++i){
-        c.stamp=l.stamp=100+i*100;h.observe(l);
+        a.stamp=c.stamp=l.stamp=100+i*100;h.observe(l);stops.observe(a);
         for(Field f:{Field::Units,Field::BootMode,Field::Limit1,Field::Limit2,Field::Limit3,Field::EscLimit}){
-            assert(parkedFor(f,false,l,c,7,l.stamp)==(i>=(f==Field::Units?10:25)));
-            assert(!parkedFor(f,true,l,c,7,l.stamp));
+            assert(parkedFor(f,a,l,c,7,l.stamp)==(i>=(f==Field::Units?10:25)));
+            assert(!parkedFor(f,air6_rx::Sample{},l,c,7,l.stamp));
 
-            assert(!parkedFor(f,false,l,c,8,l.stamp));
-            assert(!parkedFor(f,false,l,c,7,l.stamp+651));
+            assert(!parkedFor(f,a,l,c,8,l.stamp));
+            assert(!parkedFor(f,a,l,c,7,l.stamp+651));
         }
     }
     for(int mode=0;mode<3;++mode)for(int units=0;units<2;++units)for(int lamp=0;lamp<2;++lamp){
@@ -148,8 +151,8 @@ static void checks043(){
         assert(confirmed(cmd,v,k,7,2600,2700,Field::Units));
     }
     l.frame.speed_word_a=1;l.stamp=2700;h.observe(l);
-    assert(!parkedFor(Field::BootMode,false,l,c,7,2700));
-    puts("PASS: one session, units in each mode, stationary fallback, motion and stale vetoes");
+    assert(!parkedFor(Field::BootMode,a,l,c,7,2700));
+    puts("PASS: one session, units in each mode, A0 and F1 both required, motion and stale vetoes");
 }
 int main(int argc,char** argv){
     checks043();

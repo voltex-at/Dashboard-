@@ -63,6 +63,27 @@ int main(){
   d=frame(0x72);assert(parse(d.data(),d.size(),s,4,UINT32_MAX-10));
   assert(snapshot(s,true,4,25).left);
   assert(!snapshot(s,true,4,2000).valid_mask);
+  // Authorization uses fresh notifications, not the age of an icon.
+  StopHistory stop;
+  Sample a{};
+  a.valid=true;a.generation=3;
+  const uint32_t first=UINT32_MAX-620;
+  for(unsigned i=0;i<11;++i){
+    a.stamp=first+i*100;stop.observe(a);
+    assert(stopped(a,3,a.stamp)==(i==10));
+  }
+  assert(stopped(a,3,a.stamp+500)&&!stopped(a,3,a.stamp+501));
+  assert(!stopped(a,4,a.stamp));
+  a.stamp+=501;stop.observe(a);assert(!stopped(a,3,a.stamp));
+  for(unsigned i=0;i<10;++i){a.stamp+=100;stop.observe(a);}
+  assert(stopped(a,3,a.stamp));
+  ++a.generation;stop.observe(a);assert(!stopped(a,4,a.stamp));
+  for(unsigned i=0;i<10;++i){a.stamp+=100;stop.observe(a);}
+  a.motion_raw=-1;stop.observe(a);assert(!stopped(a,4,a.stamp));
+  a.motion_raw=0;a.stamp+=100;stop.observe(a);assert(!stopped(a,4,a.stamp));
+  a.display_speed=3;a.stamp+=100;stop.observe(a);assert(!stopped(a,4,a.stamp));
+  a.display_speed=0;a.stamp+=100;stop.observe(a);assert(!stopped(a,4,a.stamp));
+  puts("PASS: A0 stop window, signed motion, display speed, 500/501ms, session and millis rollover");
   BatterySample battery{};
   auto b=frame(0,0xA1);b[9]=79;auto bcrc=zyd_candidate::checksum(b.data(),23);
   b[23]=uint8_t(bcrc);b[24]=uint8_t(bcrc>>8);

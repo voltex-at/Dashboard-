@@ -127,7 +127,7 @@ int main(int argc,char**argv){
     // Active controls require fresh, stationary F1/F2 and FFF2 samples.
     UiBleSnapshot b{};UiWifiSnapshot w{};UiNetAction a{};
     t.speed_kmh=0;t.motion_detected=false;t.extended_live=true;t.speed_provisional=true;t.battery_pct=79;t.voltage_v=51.1f;t.current_a=0.1f;t.power_w=5.11f;t.temp_c=15;t.motor_temp_c=14;t.trip_km=0;t.odo_km=12.7f;t.mode=1;t.cruise_enabled=false;t.headlight=false;
-    ui_update(t);b.connected=true;b.monitor_state=2;b.control_ready=true;b.advanced_ready=true;ui_set_networks(b,w);frame(d);
+    ui_update(t);b.connected=true;b.initial_limits=0x01060f19;b.basic=true;b.monitor_state=2;b.control_ready=true;b.advanced_ready=true;ui_set_networks(b,w);frame(d);
     menu();click(d,340,276);save(out+"/vehicle-live.ppm");
     t.configuration_valid=true;t.config_flags=0x0100;t.config_limits[0]=3;t.config_limits[1]=6;t.config_limits[2]=15;t.config_limits[3]=25;ui_update(t);
     click(d,378,281);save(out+"/advanced-live.ppm");assert(has_label(lv_screen_active(),"25"));
@@ -142,9 +142,9 @@ int main(int argc,char**argv){
     click(d,390,228);t.imperial=false;ui_update(t);frame(d);
     assert(has_label(lv_screen_active(),"25")&&!ui_take_net_action(a));
     // Reproduce photographed state: extended live and config, no basic A0.
-    b.live=b.config=true;b.block=WriteBlock::Standstill;b.control_ready=b.advanced_ready=false;
+    b.basic=false;b.live=b.config=true;b.block=WriteBlock::MissingA0;b.control_ready=b.advanced_ready=false;
     ui_set_networks(b,w);shot("advanced-no-a0");
-    assert(has_label(lv_screen_active(),"F1 · wait at rest for stable readings"));
+    assert(has_label(lv_screen_active(),"No fresh A0 · writes blocked"));
     for(int i=0;i<3;i++){
         click(d,80+154*i,235);assert(has_label(lv_screen_active(),"Review"));
         click(d,92,236);assert(has_label(lv_screen_active(),"Confirm"));
@@ -174,13 +174,19 @@ int main(int argc,char**argv){
     b.setting_result=2;b.control_ready=true;b.advanced_ready=true;t.config_limits[3]=30;
     ui_update(t);ui_set_networks(b,w);frame(d);
     assert(has_label(lv_screen_active(),"Confirmed by controller")&&has_label(lv_screen_active(),"30"));
+    click(d,222,290);shot("restore-confirm");
+    assert(has_label(lv_screen_active(),"6 / 15 / 25 km/h")&&!ui_take_net_action(a));
+    click(d,90,286);assert(!ui_take_net_action(a));
+    click(d,222,290);click(d,340,286);
+    assert(ui_take_net_action(a)&&a.setting_field==9&&a.initial_limits==b.initial_limits);
+    assert(!ui_take_net_action(a));ui_set_networks(b,w);frame(d);
     click(d,390,228);click(d,247,274);click(d,336,82);click(d,336,146);click(d,425,146);click(d,100,249);
     assert(has_label(lv_screen_active(),"Enter 1–255")&&!ui_take_net_action(a));
     click(d,100,294);click(d,407,100);click(d,340,286);
     assert(ui_take_net_action(a)&&a.kind==UiNetKind::VehicleSetting&&a.setting_field==4&&a.setting_value==1);
     b.setting_result=2;b.control_ready=true;b.advanced_ready=true;t.boot_flag=true;
     ui_update(t);ui_set_networks(b,w);frame(d);
-    click(d,315,290);save(out+"/vehicle-parameters.ppm");assert(has_label(lv_screen_active(),"30"));
+    click(d,396,290);save(out+"/vehicle-parameters.ppm");assert(has_label(lv_screen_active(),"30"));
     back();back();
     click(d,420,144);save(out+"/vehicle-confirm.ppm");click(d,340,286);
     assert(ui_take_net_action(a)&&a.kind==UiNetKind::VehicleSetting&&a.setting_field==1&&a.setting_value==1);
@@ -198,20 +204,24 @@ int main(int argc,char**argv){
     // simulated pointers and worker snapshots. No real BLE writes in CI.
     for(int from=0;from<3;++from)for(int basic=0;basic<2;++basic){
         t.mode=from;t.lamp_pulsing=from==0;t.headlight=from!=0;
-        b.session=11;b.setting_result=0;b.basic=basic;b.advanced_ready=basic&&from;
-        b.lamp_hint=from?2:0;b.block=!basic?WriteBlock::Standstill:from?WriteBlock::None:WriteBlock::Mode;
+        b.session=11;b.setting_result=0;b.basic=basic;b.control_ready=basic;b.advanced_ready=basic&&from;
+        b.lamp_hint=from?2:0;b.block=!basic?WriteBlock::Basic:from?WriteBlock::None:WriteBlock::Mode;
         ui_update(t);ui_set_networks(b,w);frame(d);
         if(!from&&!basic){assert(has_label(lv_screen_active(),"Flashing"));shot("eco-pulse");}
         for(unsigned field=0;field<4;++field)for(int value=0;value<(field==2?3:2);++value){
             if(field==2&&value==from)continue;
             int x=field==3?138+83*value:field==2?222+93*value:70+230*field+108*value;
             click(d,x,field==3?280:field==2?216:154);
+            if(!basic){
+                assert(!has_label(lv_screen_active(),"Confirm")&&!ui_take_net_action(a));
+                continue;
+            }
             assert(has_label(lv_screen_active(),"Confirm")&&!ui_take_net_action(a));
             if(!from&&field){
                 click(d,335,289);assert(!ui_take_net_action(a));
                 click(d,279,154);
-                if(field==2&&value==2&&!basic)shot("eco-to-sport");
-                if(field==3&&value==1&&!basic)shot("eco-mph");
+                if(field==2&&value==2&&basic)shot("eco-to-sport");
+                if(field==3&&value==1&&basic)shot("eco-mph");
                 assert(!ui_take_net_action(a));
             }
             click(d,335,289);
@@ -221,8 +231,8 @@ int main(int argc,char**argv){
             ui_set_networks(b,w);frame(d);
         }
     }
-    // 0.4.3: sustained zero on F1 with no A0. Reproduce both user photos.
-    b.basic=false;b.advanced_ready=b.control_ready=true;b.block=WriteBlock::None;
+    // Bench transaction, with current A0 and F1 present together.
+    b.basic=true;b.advanced_ready=b.control_ready=true;b.block=WriteBlock::None;
     t.mode=1;t.imperial=false;t.config_limits[3]=25;t.boot_flag=false;
     ui_update(t);ui_set_networks(b,w);frame(d);click(d,378,281);
     click(d,405,102);shot("start-f1");click(d,340,286);
@@ -246,6 +256,10 @@ int main(int argc,char**argv){
     assert(has_label(lv_screen_active(),"Speed limit 3 · requested 20 · read 25 km/h"));
     b.last_field=4;b.last_read=0;b.last_request=1;ui_set_networks(b,w);shot("start-readback");
     assert(has_label(lv_screen_active(),"Kickstart · requested 1 · read 0"));
+    b.setting_result=13;b.connected=false;b.control_ready=b.advanced_ready=false;
+    ui_set_networks(b,w);shot("unknown-after-disconnect");
+    assert(has_label(lv_screen_active(),"BLE lost · write outcome unknown"));
+    b.connected=true;b.control_ready=b.advanced_ready=true;
     b.setting_result=5;ui_set_networks(b,w);shot("esc-reply");
     assert(has_label(lv_screen_active(),"ESC reply matches · effect unverified"));
     b.setting_result=0;
@@ -260,7 +274,7 @@ int main(int argc,char**argv){
     click(d,400,154);t.mode=1;t.lamp_pulsing=false;ui_update(t);frame(d);
     assert(!has_label(lv_screen_active(),"Confirm")&&!ui_take_net_action(a));
     b.block=WriteBlock::None;b.advanced_ready=true;b.lamp_hint=0;ui_set_networks(b,w);frame(d);
-    puts("PASS: ECO, Normal, Sport light/cruise ON/OFF, all mode transitions with/without A0, stale review cancellation");
+    puts("PASS: ECO, Normal, Sport light/cruise ON/OFF, mode transitions gated on A0, stale review cancellation");
     back();click(d,125,265);ui_update(t);frame(d);save(out+"/details-live.ppm");
     assert(has_label(lv_screen_active(),"51.1 V")&&has_label(lv_screen_active(),"12.7 km")&&has_label(lv_screen_active(),"14 °C"));
     t.imperial=true;t.odo_km=7.8f;ui_update(t);frame(d);assert(has_label(lv_screen_active(),"7.8 mi"));save(out+"/details-imperial.ppm");
@@ -317,7 +331,7 @@ int main(int argc,char**argv){
     for(int j=0;j<3;j++){
       std::string lang=langs[j];ui_set_preferences(ui_preferences_decode(3,j));
       t.connected=true;t.speed_kmh=0;t.valid_mask=T_ALL&~(T_RANGE|T_AVG);t.extended_live=true;
-      b.connected=true;b.basic=b.live=b.config=true;b.control_ready=true;b.advanced_ready=true;b.monitor_state=2;
+      b.initial_limits=0x01060f19;b.connected=true;b.basic=b.live=b.config=true;b.control_ready=true;b.advanced_ready=true;b.monitor_state=2;
       ui_update(t);ui_set_networks(b,w);shot("stationary-"+lang);menu();
       click(d,100,260);shot("live-"+lang);
       t.valid_mask=0;t.extended_live=false;ui_update(t);shot("stale-"+lang);
@@ -329,6 +343,13 @@ int main(int argc,char**argv){
       t.mode=1;t.lamp_pulsing=false;b.advanced_ready=true;b.block=WriteBlock::None;
       ui_update(t);ui_set_networks(b,w);frame(d);
       click(d,347,274);shot("advanced-"+lang);
+      b.block=WriteBlock::MissingA0;b.control_ready=b.advanced_ready=false;b.basic=false;
+      ui_set_networks(b,w);shot("missing-a0-"+lang);
+      b.block=WriteBlock::None;b.control_ready=b.advanced_ready=b.basic=true;
+      t.config_limits[3]=20;ui_update(t);ui_set_networks(b,w);frame(d);
+      click(d,222,290);shot("restore-"+lang);assert(has_label(lv_screen_active(),"6 / 15 / 25 km/h"));
+      back();t.config_limits[3]=25;ui_update(t);frame(d);
+      assert(!ui_take_net_action(a));
       click(d,370,230);shot("editor-"+lang);b.connected=false;b.control_ready=false;b.advanced_ready=false;
       ui_set_networks(b,w);frame(d);assert(!ui_take_net_action(a));back();back();
       ui_update(Telemetry{});b.saved=true;b.reconnect=true;b.phase=UiRadioPhase::Error;ui_set_networks(b,w);

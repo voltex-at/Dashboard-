@@ -1,13 +1,16 @@
 #include <Arduino.h>
 #include <WiFi.h>
 #include <Preferences.h>
+#include <nvs.h>
 #include <lvgl.h>
 #include "board_display.h"
+#include "boot_guard.h"
 #include "telemetry.h"
 #include "ui_kinetic.h"
 #include "pure_ble.h"
 #include "ota.h"
 #include "capture.h"
+#include "frame_trace.h"
 #include "nfc.h"
 #include "memory_diag.h"
 
@@ -20,7 +23,7 @@
 #include "release_version.h"
 #endif
 #ifndef DASHBOARD_VERSION
-#define DASHBOARD_VERSION "0.4.7"
+#define DASHBOARD_VERSION "0.4.8"
 #endif
 constexpr const char* BOARD_ID="waveshare_s3_lcd35_v2";
 Preferences prefs;
@@ -102,6 +105,7 @@ void help(){
   Serial.println("help | theme velocity | theme pro | theme sport | theme apex | lang en | lang de | lang pl | demo on | demo off | wifi set <SSID>|<password> | wifi forget | wifi status");
   Serial.println("heap status | touch status | touch trace on | touch trace off | touch map 0..7 | touch reinit");
   Serial.println("ota check | ota status | ota install PARKED_POWERED | ota reboot PARKED_POWERED");
+  Serial.println("trace start | trace stop | trace dump (A0, AB00, AB01)");
   Serial.println("BLE: ble scan | ble target | ble connect | ble gatt | ble readall | ble read | ble subscribe");
   Serial.println("Wi-Fi is only for manual OTA; BLE must be disconnected. No HTTP server/AP.");
   Serial.println("nfc on | nfc off | nfc enroll | nfc status | nfc clear CONFIRM");
@@ -199,6 +203,9 @@ void process(String line){
   if(line=="ble disconnect"||line=="ble clear"||line=="ble scan"||line.startsWith("ble target ")){paused=true;scanningForPeer=false;requested=Peer{};}
   if(pure_ble_command(line)||nfc_command(line))return;
   if(line=="help"){help();return;}
+  if(line=="trace start"){traceStart();return;}
+  if(line=="trace stop"){traceStop();return;}
+  if(line=="trace dump"){traceDump();return;}
   if(line=="heap status"){char line[180];heap_format(line,sizeof(line),"manual");Serial.println(line);capture_record(line);return;}
   if(line=="touch status"){board_touch_status();return;}
   if(line=="touch trace on"||line=="touch trace off"){board_touch_trace(line=="touch trace on");return;}
@@ -252,10 +259,24 @@ Telemetry demoData(uint32_t now){
   t.range_km=32;t.trip_km=4.8;t.odo_km=182;t.avg_kmh=18.6;t.temp_c=38;
   t.motor_temp_c=35;t.mode=2;t.left=true;t.headlight=true;return t;
 }
+// Inspect the actual preferences namespace without writing a probe key.
+bool nvsReadable(){
+  nvs_handle_t handle;
+  if(nvs_open("dashboard",NVS_READONLY,&handle)!=ESP_OK)return false;
+  size_t used=0;
+  auto rc=nvs_get_used_entry_count(handle,&used);
+  uint8_t packed;
+  if(rc==ESP_OK)rc=nvs_get_u8(handle,"ui_config",&packed);
+  nvs_close(handle);
+  return rc==ESP_OK||rc==ESP_ERR_NVS_NOT_FOUND;
+}
+bool nvsOk=false;
 void setup(){
+  boot_guard_begin();
   Serial.begin(115200);delay(250);
   displayOk=board_display_begin();
   prefsOk=prefs.begin("dashboard",false);
+  nvsOk=prefsOk&&nvsReadable();
   if(prefsOk){uint8_t packed=prefs.getUChar("ui_config",prefs.isKey("sport")?(prefs.getBool("sport",false)?1:0):3);selected=(packed&0xf0)?ui_preferences_decode(255,255):ui_preferences_decode(packed&3,(packed>>2)&3);}
   if(displayOk){
     uint8_t map=prefsOk?prefs.getUChar("touch_map",0):0;
@@ -274,11 +295,21 @@ void setup(){
   WiFi.mode(WIFI_OFF);
   bool enabled=ota_init(DASHBOARD_VERSION,BOARD_ID,ROOT_CA_BUNDLE_PEM,RELEASE_PUBLIC_KEY_PEM);
   Serial.printf("OTA %s | v%s | %s | %s\n",enabled?"ON":"OFF",DASHBOARD_VERSION,BOARD_ID,ota_status().message);
-  // Do not mark the image healthy before a physical display/touch/worker acceptance test.
+  if(boot_guard_pending())Serial.println("OTA startup check pending");
   char mem[180];heap_format(mem,sizeof(mem),"setup_done");Serial.println(mem);capture_record(mem);
   help();
 }
 void loop(){
+  if(boot_guard_pending()){
+    if(displayOk)lv_timer_handler();
+    // Do not service queued actions, auto-connect, or accept commands on probation.
+    UiNetAction ignored{};
+    ui_take_net_action(ignored);
+    boot_guard_poll(displayOk&&nvsOk&&board_display_healthy()&&
+                    pure_ble_worker_ready()&&ota_worker_ready());
+    delay(5);
+    return;
+  }
   while(Serial.available()){
     char c=char(Serial.read());
     if(c=='\r'||c=='\n'){
