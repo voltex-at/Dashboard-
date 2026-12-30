@@ -8,7 +8,7 @@ constexpr uint8_t UI_NETWORK_MAX=20;
 enum class UiRadioPhase : uint8_t { Idle, Scanning, Connecting, Ready, Error };
 struct UiBleEntry { char name[49]; char address[18]; uint8_t address_type; int16_t rssi; };
 struct UiBleSnapshot {
-  UiRadioPhase phase; bool connected; uint8_t count; uint8_t monitor_state, setting_result; bool control_ready; UiBleEntry devices[UI_NETWORK_MAX];
+  UiRadioPhase phase; bool connected; uint8_t count; uint8_t monitor_state, setting_result; bool control_ready,advanced_ready; UiBleEntry devices[UI_NETWORK_MAX];
 };
 struct UiNfcSnapshot { uint8_t state,count; bool armed; };
 struct UiWifiEntry { char ssid[33]; int16_t rssi; bool secured; };
