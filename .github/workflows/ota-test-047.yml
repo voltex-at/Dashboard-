@@ -5,10 +5,10 @@ on:
 permissions:
   contents: read
 jobs:
-  publish:
+  verify:
     if: github.repository == 'voltex-at/Dashboard-' && github.event_name == 'push'
     permissions:
-      contents: write
+      contents: read
       actions: read
     runs-on: ubuntu-latest
     timeout-minutes: 8
@@ -41,26 +41,13 @@ jobs:
           subprocess.run(['openssl','dgst','-sha256','-verify','verify.pem','-signature','signature.der'],input=data.encode(),check=True)
           PY
           sha256sum firmware.bin ota.json > SHA256SUMS
-      - name: Publish only this test version with explicit field-test notice
+      - name: Verify the published version and immutable source tag
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           repo=voltex-at/Dashboard-
-          gh api repos/$repo/releases/latest | jq -e '.tag_name=="v0.4.6"'
-          gh api repos/$repo/releases | jq -e 'all(.[]; .tag_name!="v0.4.7")'
-          gh api repos/$repo/git/matching-refs/tags/v0.4.7 | jq -e 'all(.[]; .ref!="refs/tags/v0.4.7")'
-          cat > notes.md <<'END'
-          **OTA FIELD TEST for the secondary Waveshare ESP32-S3 Touch LCD 3.5 rev 2 display only. Hardware validation is pending.** Published as Latest for manual installation from a provisioned 0.4.5 or 0.4.6 display.
-
-          Park, keep USB power stable, disable demo, disconnect BLE, connect Wi-Fi, open OTA and confirm version 0.4.7. Restart after completion. Keep a USB backup. The attached firmware.bin is the OTA application only. Never flash it at address 0.
-
-          - One BLE connection across the cockpit, telemetry and settings. The screen no longer reconnects to recover indicators. Bluetooth shows the session number and separate channel status.
-          - Current and calculated electrical power use live F1 data. Indicators use A0. Simultaneous delivery depends on the scooter. Missing data expires independently.
-          - The speed editor accepts mph. Review shows the rounded whole km/h request. Normal/Sport, standstill checks and explicit confirmation still apply. The actual controller readback can differ.
-          - Host simulations and capture replay only. Speed changes, start behaviour and ESC support remain unverified. No automatic retries. Use the factory instruments. This update leaves scooter firmware untouched.
-          END
-          gh release create v0.4.7 firmware.bin ota.json SHA256SUMS --repo "$repo" --target 42e22a04bea084a22b18b8f79d0ee996bf112c3b --latest --title 'Dashboardy Velocity 0.4.7 | OTA TEST | Waveshare 3.5 rev 2' --notes-file notes.md
+          gh api repos/$repo/git/ref/tags/v0.4.7 | jq -e '.object.sha=="42e22a04bea084a22b18b8f79d0ee996bf112c3b"'
           gh api repos/$repo/releases/latest | jq -e '.tag_name=="v0.4.7" and .draft==false and .prerelease==false'
       - name: Check public download URLs without credentials
         run: |
