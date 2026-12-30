@@ -21,7 +21,7 @@ struct UiWifiSnapshot {
   UiRadioPhase phase; bool connected, radio_on; uint8_t count; UiWifiEntry networks[UI_NETWORK_MAX];
   char ssid[33], ip[16]; int16_t rssi;
   uint8_t ota_state, ota_progress;
-  char ota_message[120], ota_version[24];
+  char ota_message[120], ota_version[24], running_version[24];
 };
 enum class UiNetKind : uint8_t { None, BleScan, BleConnect, BleDisconnect, WifiScan, WifiConnect, WifiDisconnect, OtaCheck, OtaInstall, OtaReboot, NfcOn, NfcOff, NfcEnroll, BleMonitorRetry, VehicleSetting, NfcCancel,NfcDelete,BleAuto,BleForget,BleSignals };
 struct UiNetAction { UiNetKind kind; char address[18]; uint8_t address_type; uint8_t setting_field, setting_value, lamp_choice, source_mode; uint32_t session; char ssid[33], password[64]; };

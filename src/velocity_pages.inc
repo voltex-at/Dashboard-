@@ -127,11 +127,32 @@ void wireless(){
       if(!scanning)pager(w.count,3,370,265);return;
     }
     if(netPage==NetPage::Ota){
-      const char* states[]={tr("OTA disabled","OTA inaktiv","OTA wyłączone"),"OTA",tr("Checking","Prüfen","Sprawdzanie"),tr("Up to date","Aktuell","Aktualna wersja"),tr("Available","Verfügbar","Dostępna wersja"),tr("Installing","Installation","Instalacja"),tr("Restart required","Neustart nötig","Wymagany restart"),tr("Error","Fehler","Błąd")};
+      const char* states[]={tr("OTA disabled","OTA inaktiv","OTA wyłączone"),tr("OTA ready","OTA bereit","OTA gotowe"),tr("Checking","Prüfen","Sprawdzanie"),tr("Up to date","Aktuell","Aktualna wersja"),tr("Available","Verfügbar","Dostępna wersja"),tr("Installing","Installation","Instalacja"),tr("Restart required","Neustart nötig","Wymagany restart"),tr("Error","Fehler","Błąd")};
       card_bg(8,68,464,153,true);
-      label(net,25,84,430,&dash_v22,cyan,states[w.ota_state]);char info[75];snprintf(info,sizeof(info),"%s   %u%%",w.ota_version,w.ota_progress);
-      label(net,25,114,420,F16,TEXT,busy?info:w.ota_version);
-      auto* msg=label(net,25,140,418,F12,MUTED,w.ota_message);lv_label_set_long_mode(msg,LV_LABEL_LONG_WRAP);
+      label(net,25,84,430,&dash_v22,cyan,states[w.ota_state]);
+      char info[96];
+      snprintf(info,sizeof(info),"Velocity %s   %s%s",w.running_version,
+               w.ota_version[0]?"  >  ":"",w.ota_version);
+      label(net,25,116,424,F16,TEXT,info);
+      const char* text=w.ota_message;
+      if(s==OtaState::Idle)text=tr("Signed updates from GitHub Releases","Signierte Updates von GitHub Releases","Podpisane aktualizacje z GitHub Releases");
+      if(s==OtaState::UpToDate)text=tr("No newer signed update.","Keine neuere signierte Version.","Brak nowszej podpisanej wersji.");
+      if(s==OtaState::Available)text=tr("Signature checked. Review before installing.","Signatur geprüft. Vor Installation prüfen.","Podpis sprawdzony. Sprawdź przed instalacją.");
+      if(s==OtaState::ReadyToReboot)text=tr("Image verified. Restart while parked.","Geprüft. Neustart im Stand.","Obraz sprawdzony. Uruchom ponownie na postoju.");
+      if(s==OtaState::Downloading)text=tr("Keep power connected.","Strom nicht trennen.","Nie odłączaj zasilania.");
+      if(s==OtaState::Checking)text=strstr(w.ota_message,"network time")?
+          tr("Waiting for network time","Zeitsynchronisation","Synchronizacja czasu z siecią"):
+          tr("Checking GitHub Releases","GitHub Releases prüfen","Sprawdzanie GitHub Releases");
+      if(s==OtaState::Error&&strstr(w.ota_message,"No ota.json"))text=tr("No ota.json in the latest public release.","In der letzten Version fehlt ota.json.","Brak ota.json w ostatnim publicznym wydaniu.");
+      if(s==OtaState::Error&&strstr(w.ota_message,"Clock not synced"))text=tr("Clock not synced. Check NTP and retry.","Keine Uhrzeit. NTP prüfen.","Brak czasu z sieci. Sprawdź NTP i ponów próbę.");
+      auto* msg=label(net,25,146,418,F12,MUTED,text);lv_label_set_long_mode(msg,LV_LABEL_LONG_WRAP);
+      if(s==OtaState::Downloading){
+          auto* bar=lv_bar_create(net);lv_obj_set_pos(bar,25,184);lv_obj_set_size(bar,352,12);
+          lv_obj_set_style_bg_color(bar,lv_color_hex(cyan),LV_PART_INDICATOR);
+          lv_bar_set_value(bar,w.ota_progress,LV_ANIM_OFF);
+          char percent[12];snprintf(percent,sizeof(percent),"%u%%",unsigned(w.ota_progress));
+          label(net,384,178,64,F16,TEXT,percent,LV_TEXT_ALIGN_RIGHT);
+      }
       if(s==OtaState::ReadyToReboot)radio(8,253,464,58,tr("Restart","Neustart","Restart"),UiNetKind::OtaReboot,true);
       else if(!w.connected)label(net,15,255,445,F16,MUTED,tr("Connect Wi-Fi","WLAN verbinden","Połącz Wi-Fi"));
       else if(s==OtaState::Available)nav(8,253,464,58,tr("Review installation","Installation prüfen","Sprawdź instalację"),NetPage::OtaConfirm,true);

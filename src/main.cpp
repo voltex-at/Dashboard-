@@ -14,14 +14,13 @@
 #if __has_include("ota_trust.h")
 #include "ota_trust.h"
 #else
-static constexpr char ROOT_CA_BUNDLE_PEM[]="";
-static constexpr char RELEASE_PUBLIC_KEY_PEM[]="";
+#include "ota_public.h"
 #endif
 #if __has_include("release_version.h")
 #include "release_version.h"
 #endif
 #ifndef DASHBOARD_VERSION
-#define DASHBOARD_VERSION "0.4.4"
+#define DASHBOARD_VERSION "0.4.5"
 #endif
 constexpr const char* BOARD_ID="waveshare_s3_lcd35_v2";
 Preferences prefs;
@@ -83,13 +82,14 @@ void wifiUiTick(){
   const auto status=ota_status();
   static OtaState previous=OtaState::Disabled;
   if(wifiActive()&&!otaBusy()&&(
-      (status.state!=previous&&(status.state==OtaState::UpToDate||status.state==OtaState::ReadyToReboot||status.state==OtaState::Error))||
+      (status.state!=previous&&(status.state==OtaState::UpToDate||status.state==OtaState::ReadyToReboot))||
       uint32_t(millis()-wifiActivity)>WIFI_IDLE_MS)){
     wifiForget();
   }
   if(otaBusy())wifiActivity=millis();
   wifiUi.radio_on=wifiActive();wifiUi.connected=WiFi.status()==WL_CONNECTED;
   previous=status.state;
+  strlcpy(wifiUi.running_version,DASHBOARD_VERSION,sizeof(wifiUi.running_version));
   wifiUi.ota_state=static_cast<uint8_t>(status.state);wifiUi.ota_progress=status.progress;
   strlcpy(wifiUi.ota_message,status.message,sizeof(wifiUi.ota_message));
   strlcpy(wifiUi.ota_version,status.availableVersion,sizeof(wifiUi.ota_version));
@@ -272,7 +272,8 @@ void setup(){
   WiFi.persistent(false);
   WiFi.setAutoReconnect(false);
   WiFi.mode(WIFI_OFF);
-  ota_init(DASHBOARD_VERSION,BOARD_ID,ROOT_CA_BUNDLE_PEM,RELEASE_PUBLIC_KEY_PEM);
+  bool enabled=ota_init(DASHBOARD_VERSION,BOARD_ID,ROOT_CA_BUNDLE_PEM,RELEASE_PUBLIC_KEY_PEM);
+  Serial.printf("OTA %s | v%s | %s | %s\n",enabled?"ON":"OFF",DASHBOARD_VERSION,BOARD_ID,ota_status().message);
   // Do not mark the image healthy before a physical display/touch/worker acceptance test.
   char mem[180];heap_format(mem,sizeof(mem),"setup_done");Serial.println(mem);capture_record(mem);
   help();

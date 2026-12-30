@@ -1,5 +1,7 @@
 # Dashboardy — OTA
 
+Since 0.4.5, the public trust anchors are also embedded in the Velocity candidate. See [current instructions](OTA_045.md). The following provisioning history applies to earlier builds.
+
 ## Design
 
 Project pattern follows [Peppiuhr’s releases](https://github.com/voltex-at/Peppiuhr/releases) (separate USB and OTA images, user confirmation) and [the DIY Shelly Remote OTA security design](https://github.com/voltex-at/DIY-Shelly-Remote/blob/main/docs/OTA.md).
