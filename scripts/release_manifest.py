@@ -37,7 +37,11 @@ def main():
     if not BOARD.fullmatch(args.board):
         parser.error("invalid board ID")
     image = args.firmware.read_bytes()
-    if not image or image[0] != 0xE9 or len(image) > SLOT_SIZE:
+    if (len(image)<288 or image[0]!=0xe9 or len(image)>SLOT_SIZE or
+        image[12:14]!=bytes([9,0]) or image[32:36]!=bytes.fromhex("3254cdab") or
+        image[23]!=1 or hashlib.sha256(image[:-32]).digest()!=image[-32:] or
+        ("Dashboardy "+args.version+" | Velocity").encode() not in image or
+        args.board!="waveshare_s3_lcd35_v2" or args.board.encode()+b"\0" not in image):
         parser.error("not a compatible ESP application image or exceeds the OTA slot")
     manifest = {
         "schema": 1,
@@ -52,8 +56,8 @@ def main():
     pub = subprocess.check_output(
         ["openssl", "ec", "-in", str(args.signing_key), "-pubout"], stderr=subprocess.DEVNULL
     )
-    if b"BEGIN PUBLIC KEY" not in pub:
-        parser.error("expected an EC PEM signing key")
+    if b"BEGIN PUBLIC KEY" not in pub or pub.strip() not in image:
+        parser.error("expected the EC signing key matching the firmware trust anchor")
     signature = subprocess.check_output(
         ["openssl", "dgst", "-sha256", "-sign", str(args.signing_key)],
         input=canonical(manifest),

@@ -1,3 +1,4 @@
+#include <initializer_list>
 #include "ui_kinetic.h"
 #include "indicator_blink.h"
 #include "air6_settings.h"
@@ -12,9 +13,13 @@ LV_FONT_DECLARE(dash_text_12);
 LV_FONT_DECLARE(dash_text_16);
 LV_FONT_DECLARE(dash_speed_84);
 LV_FONT_DECLARE(dash_heading_20);
+LV_FONT_DECLARE(dash_v16);
+LV_FONT_DECLARE(dash_v22);
+LV_FONT_DECLARE(dash_v32);
+LV_FONT_DECLARE(dash_v96);
 
 namespace {
-constexpr uint32_t BG = 0x080D14;
+constexpr uint32_t BG = 0x06090d;
 constexpr uint32_t SURFACE = 0x141C26;
 constexpr uint32_t SURFACE_HIGH = 0x202B37;
 constexpr uint32_t HAIRLINE = 0x2B3847;
@@ -30,13 +35,13 @@ constexpr Palette SPORT{0x54DAF2, 0xA8D8CF, 0xF6AF6D};
 Palette palette = PRO;
 constexpr Palette APEX{0x5EF0B7,0x68C4FF,0xF5C45A};
 bool demo_enabled = false;
-UiPreferences preferences{KineticTheme::Pro,UiLanguage::English};
+UiPreferences preferences{KineticTheme::Velocity,UiLanguage::English};
 UiPreferences draft=preferences;
 bool pending=false,can_settings=true;
 Telemetry last_telemetry{};
 IndicatorBlink indicatorBlink;
 lv_obj_t* settings=nullptr;
-lv_obj_t* choices[6]{};
+lv_obj_t* choices[7]{};
 const char* tr(const char* en,const char* de,const char* pl) {
     return preferences.language==UiLanguage::German?de:preferences.language==UiLanguage::Polish?pl:en;
 }
@@ -340,7 +345,7 @@ void create_icon(IconKind kind,lv_obj_t* parent,int x,int y,int w,int h) {
 }
 void icon_state(IconKind kind,int state) {
     Icon& i=icons[static_cast<int>(kind)];
-    if(i.state!=state) {i.state=state; lv_obj_invalidate(i.obj);}
+    if(i.obj&&i.state!=state) {i.state=state; lv_obj_invalidate(i.obj);}
 }
 struct Ui {
     lv_obj_t* root=nullptr; lv_obj_t* background=nullptr;
@@ -352,45 +357,24 @@ struct Ui {
 void close_settings(){
     if(settings){lv_obj_delete(settings);settings=nullptr;}
 }
-void refresh_choice_styles(){
-    for(int i=0;i<6;i++)if(choices[i]){
-        int val=i<3?static_cast<int>(draft.theme):static_cast<int>(draft.language);
-        bool selected=(i%3)==val;
-        lv_obj_set_style_bg_color(choices[i],lv_color_hex(selected?0x283D47:SURFACE),0);
-        lv_obj_set_style_border_color(choices[i],lv_color_hex(selected?palette.ice:HAIRLINE),0);
-    }
-}
-lv_obj_t* action(lv_obj_t* parent,int x,int y,int w,int h,const char* caption,lv_event_cb_t event,void* data=nullptr,const lv_font_t* font=F16){
-    auto* b=lv_button_create(parent);lv_obj_remove_style_all(b);
-    lv_obj_set_pos(b,x,y);lv_obj_set_size(b,w,h);
-    lv_obj_set_style_bg_opa(b,LV_OPA_COVER,0);lv_obj_set_style_bg_color(b,lv_color_hex(SURFACE_HIGH),0);
-    lv_obj_set_style_radius(b,10,0);lv_obj_set_style_border_width(b,0,0);lv_obj_set_style_border_color(b,lv_color_hex(HAIRLINE),0);
-    lv_obj_set_style_bg_color(b,lv_color_hex(0x344557),LV_STATE_PRESSED);
-    auto* l=label(b,0,0,w,font,TEXT,caption,LV_TEXT_ALIGN_CENTER);lv_obj_center(l);
-    lv_obj_add_event_cb(b,event,LV_EVENT_CLICKED,data);
-    return b;
-}
-void primary(lv_obj_t* b){
-    lv_obj_set_style_bg_color(b,lv_color_hex(palette.ice),0);
-    lv_obj_set_style_bg_color(b,lv_color_hex(palette.transition),LV_STATE_PRESSED);
-    if(auto* l=lv_obj_get_child(b,0))lv_obj_set_style_text_color(l,lv_color_hex(TEXT_DARK),0);
-}
-void subtle(lv_obj_t* b){
-    lv_obj_set_style_bg_color(b,lv_color_hex(SURFACE),0);
-}
-// Network pages use the same LVGL widgets/palette as the dashboard settings.
-enum class NetPage : uint8_t { None, Confirm, Menu, Ble, Wifi, WifiForm, Details, Nfc, OtaConfirm, Appearance, VehicleConfirm, VehicleInfo, Advanced, LimitEditor };
+enum class NetPage : uint8_t { None, Hub, Networks, Ota, DeleteCard, Confirm, Menu, Ble, Wifi, WifiForm, Details, Nfc, OtaConfirm, Appearance, VehicleConfirm, VehicleInfo, Advanced, LimitEditor, Peer };
 NetPage netPage=NetPage::None;
 lv_obj_t* net=nullptr;lv_obj_t* ssidInput=nullptr;lv_obj_t* passwordInput=nullptr;lv_obj_t* keyboard=nullptr;lv_obj_t* formError=nullptr;
 lv_obj_t* detail_values[10]{};
 lv_obj_t* vehicle_values[4]{};
 lv_obj_t* vehicle_buttons[4][3]{};
-lv_obj_t* vehicle_switch[2]{};
-lv_obj_t* vehicle_thumb[2]{};
+lv_obj_t* lampChoices[2]{};
+uint8_t lampChoice=0;
+int reviewMode=-1;
 lv_obj_t* config_values[7]{};
 lv_obj_t* advanced_values[4]{};
 lv_obj_t* limitField=nullptr;lv_obj_t* limitError=nullptr;
 uint8_t limit_index=2;
+char mphRequest[8]={};
+lv_obj_t* bleTrace=nullptr;
+constexpr uint8_t escIndex=3;
+constexpr uint8_t escField=uint8_t(air6_settings::Field::EscLimit);
+static_assert(escField==uint8_t(air6_settings::Field::Limit1)+escIndex,"ESC editor index");
 NetPage confirm_from=NetPage::Menu;
 lv_obj_t* detail_status=nullptr;
 uint8_t desired_field=0,desired_value=0;
@@ -398,7 +382,15 @@ UiNfcSnapshot nfcState{};
 UiBleSnapshot bleState{};UiWifiSnapshot wifiState{};UiNetAction nextNet{};
 uint8_t pageIndex=0;bool netAck=false,can_network=true,need_net_ack=false;
 char formSsid[33]{};bool formSecured=false;
+lv_obj_t* menuTime=nullptr;
 void render_net();
+
+void simple_net(lv_event_t*);
+lv_obj_t* batteryTile=nullptr;
+#include "velocity_style.inc"
+void refresh_choice_styles(){
+    for(int i=0;i<7;i++)if(choices[i])select_btn(choices[i],i<4?i==int(draft.theme):i-4==int(draft.language));
+}
 void choose(lv_event_t* e);
 void settings_apply(lv_event_t*);
 void vehicle_pick(lv_event_t* e);
@@ -408,18 +400,27 @@ void close_net(){
     if(passwordInput)lv_textarea_set_text(passwordInput,"");
     if(net)lv_obj_delete(net);
     net=nullptr;
-    ssidInput=passwordInput=keyboard=formError=nullptr;limitField=limitError=nullptr;netPage=NetPage::None;netAck=false;
+    batteryTile=nullptr;menuTime=nullptr;ssidInput=passwordInput=keyboard=formError=nullptr;limitField=limitError=bleTrace=nullptr;netPage=NetPage::None;netAck=false;
     memset(formSsid,0,sizeof(formSsid));formSecured=false;
 }
 void net_close(lv_event_t*){close_net();}
+
 void net_back(lv_event_t*){
-    if(netPage==NetPage::LimitEditor||netPage==NetPage::VehicleInfo){open_net(NetPage::Advanced);return;}
-    if(netPage==NetPage::VehicleConfirm){open_net(confirm_from);return;}
-    if(netPage==NetPage::WifiForm||netPage==NetPage::OtaConfirm){open_net(NetPage::Wifi);return;}
-    if(netPage==NetPage::Ble||netPage==NetPage::Wifi||netPage==NetPage::Details||netPage==NetPage::Nfc||netPage==NetPage::Appearance||netPage==NetPage::Advanced){open_net(NetPage::Menu);return;}
-    close_net();
+    switch(netPage){
+      case NetPage::Peer:open_net(NetPage::Ble);return;
+      case NetPage::Hub: case NetPage::Confirm:close_net();return;
+      case NetPage::Nfc:if(nfcState.armed){UiNetAction a{};a.kind=UiNetKind::NfcCancel;if(nextNet.kind==UiNetKind::None)nextNet=a;}open_net(NetPage::Hub);return;
+      case NetPage::LimitEditor:case NetPage::VehicleInfo:open_net(NetPage::Advanced);return;
+      case NetPage::VehicleConfirm:open_net(confirm_from);return;
+      case NetPage::Advanced:open_net(NetPage::Menu);return;
+      case NetPage::WifiForm:open_net(NetPage::Networks);return;
+      case NetPage::OtaConfirm:open_net(NetPage::Ota);return;
+      case NetPage::Ota:case NetPage::Networks:open_net(NetPage::Wifi);return;
+      case NetPage::DeleteCard:open_net(NetPage::Nfc);return;
+      default:open_net(NetPage::Hub);return;
+    }
 }
-void net_confirm(lv_event_t*){if(can_network){netAck=true;open_net(NetPage::Menu);}}
+void net_confirm(lv_event_t*){if(can_network){netAck=true;open_net(NetPage::Hub);}}
 void net_open(lv_event_t* e){
     if(!can_network)return;
     NetPage p=static_cast<NetPage>(reinterpret_cast<intptr_t>(lv_event_get_user_data(e)));
@@ -432,14 +433,7 @@ bool queue_net(const UiNetAction& a){
     if(!can_network||(need_net_ack&&!netAck)||nextNet.kind!=UiNetKind::None)return false;
     nextNet=a;return true;
 }
-void simple_net(lv_event_t* e){UiNetAction a{};a.kind=static_cast<UiNetKind>(reinterpret_cast<intptr_t>(lv_event_get_user_data(e)));if(queue_net(a)&&a.kind==UiNetKind::OtaInstall)open_net(NetPage::Wifi);}
-void make_action(int x,int y,int w,int h,const char* text,UiNetKind kind){action(net,x,y,w,h,text,simple_net,reinterpret_cast<void*>(static_cast<intptr_t>(kind)));}
-void net_page_step(lv_event_t* e){
-    const int step=static_cast<int>(reinterpret_cast<intptr_t>(lv_event_get_user_data(e)));
-    int n=netPage==NetPage::Ble?bleState.count:wifiState.count;
-    int maxPage=n?((n-1)/3):0;
-    int next=int(pageIndex)+step;if(next>=0&&next<=maxPage){pageIndex=uint8_t(next);render_net();}
-}
+void simple_net(lv_event_t* e){UiNetAction a{};a.kind=static_cast<UiNetKind>(reinterpret_cast<intptr_t>(lv_event_get_user_data(e)));a.session=bleState.session;if(queue_net(a)&&a.kind==UiNetKind::OtaInstall)open_net(NetPage::Ota);}
 void ble_pick(lv_event_t* e){
     int i=static_cast<int>(reinterpret_cast<intptr_t>(lv_event_get_user_data(e)));
     if(i<0||i>=bleState.count||bleState.connected||bleState.phase==UiRadioPhase::Scanning||bleState.phase==UiRadioPhase::Connecting)return;
@@ -464,8 +458,8 @@ void wifi_submit(lv_event_t*){
 lv_obj_t* input_field(int x,int y,int w,int h,const char* text,bool hidden){
     auto* a=lv_textarea_create(net);lv_obj_set_pos(a,x,y);lv_obj_set_size(a,w,h);lv_textarea_set_one_line(a,true);
     lv_textarea_set_max_length(a,hidden?63:32);lv_textarea_set_password_mode(a,hidden);
-    lv_obj_set_style_bg_color(a,lv_color_hex(SURFACE_HIGH),0);lv_obj_set_style_radius(a,10,0);lv_obj_set_style_text_color(a,lv_color_hex(TEXT),0);lv_obj_set_style_text_font(a,F16,0);
-    lv_obj_set_style_border_color(a,lv_color_hex(0x3B526D),0);lv_obj_set_style_border_width(a,1,0);lv_textarea_set_text(a,text);
+    lv_obj_set_style_bg_color(a,lv_color_hex(SURFACE_HIGH),0);lv_obj_set_style_radius(a,3,0);lv_obj_set_style_text_color(a,lv_color_hex(TEXT),0);lv_obj_set_style_text_font(a,F16,0);
+    lv_obj_set_style_border_color(a,lv_color_hex(silver),0);lv_obj_set_style_border_width(a,1,0);lv_textarea_set_text(a,text);
     lv_obj_add_event_cb(a,input_focus,LV_EVENT_CLICKED,nullptr);return a;
 }
 const char* phase_text(UiRadioPhase phase,bool connected){
@@ -480,32 +474,17 @@ const char* phase_text(UiRadioPhase phase,bool connected){
 }
 const char* monitor_text(){
     if(demo_enabled)return "DEMO";
+
     if(!last_telemetry.connected)return tr("Offline","Offline","Rozłączono");
-    if(last_telemetry.extended_live)return tr("Extended LIVE","Erweitert LIVE","Pełne LIVE");
+    if(!last_telemetry.valid_mask)return tr("Waiting for data","Warte auf Daten","Brak bieżących danych");
+    if(last_telemetry.extended_live){
+        if(!bleState.basic)return tr("LIVE · no A0","LIVE · A0 fehlt","LIVE · brak A0");
+        if(!bleState.config)return tr("LIVE · no AB01","LIVE · AB01 fehlt","LIVE · brak AB01");
+        return tr("Extended LIVE","Erweitert LIVE","Pełne LIVE");
+    }
     if(bleState.monitor_state==1)return tr("Reading extended data","Erweiterte Daten laden","Odczyt danych rozszerz.");
     return tr("Basic LIVE","Basis-LIVE","Podstawowe LIVE");
 }
-lv_obj_t* card_bg(int x,int y,int w,int h){
-    auto* c=panel(net,x,y,w,h);
-    lv_obj_set_style_bg_color(c,lv_color_hex(SURFACE),0);
-    lv_obj_set_style_bg_opa(c,LV_OPA_COVER,0);
-    lv_obj_set_style_radius(c,12,0);
-    lv_obj_set_style_border_width(c,0,0);
-    return c;
-}
-void tab_bar(){
-    const NetPage pages[]={NetPage::Menu,NetPage::Details,NetPage::Appearance,NetPage::Ble,NetPage::Nfc,NetPage::Wifi};
-    const char* names[]={tr("Vehicle","Fahrzeug","Pojazd"),"LIVE",tr("Display","Anzeige","Ekran"),"BLE","NFC","OTA"};
-    auto* rail=card_bg(12,46,456,37);lv_obj_set_style_bg_color(rail,lv_color_hex(0x101923),0);
-    for(unsigned i=0;i<6;i++){
-      auto* b=action(net,14+i*76,48,72,33,names[i],net_open,reinterpret_cast<void*>(static_cast<intptr_t>(pages[i])),F12);
-      const bool on=netPage==pages[i];
-      lv_obj_set_style_bg_color(b,lv_color_hex(on?palette.ice:0x101923),0);
-      lv_obj_set_style_radius(b,8,0);
-      if(on)primary(b);
-    }
-}
-
 const char* setting_name(unsigned i){
     switch(i){
       case 0:return tr("Lights","Licht","Światła");
@@ -515,6 +494,7 @@ const char* setting_name(unsigned i){
       case 4:return tr("Kickstart / start mode","Kickstart / Startmodus","Kickstart / tryb startu");
       case 5:return tr("Speed limit 1","Tempolimit 1","Limit prędkości 1");
       case 6:return tr("Speed limit 2","Tempolimit 2","Limit prędkości 2");
+      case escField:return tr("ESC · global limit","ESC · Gesamtlimit","ESC · limit główny");
       default:return tr("Speed limit 3","Tempolimit 3","Limit prędkości 3");
     }
 }
@@ -525,23 +505,88 @@ const char* setting_value(unsigned field,unsigned value){
     if(field>=5){static char valueText[24];snprintf(valueText,sizeof(valueText),"%u km/h",value);return valueText;}
     return value?tr("ON","AN","WŁ"):tr("OFF","AUS","WYŁ");
 }
+const char* resultText(){
+    using Result=air6_settings::Result;
+    static char detail[110];
+    switch(static_cast<Result>(bleState.setting_result)){
+      case Result::Rejected:return tr("Not sent · check connection and stop","Nicht gesendet · Verbindung und Halt prüfen","Nie wysłano · sprawdź połączenie i postój");
+      case Result::Timeout:return tr("Change unconfirmed · check settings","Nicht bestätigt · Werte prüfen","Brak potwierdzenia · sprawdź ustawienia");
+      case Result::Different:
+        snprintf(detail,sizeof(detail),tr("%s · requested %u · read %u","%s · Soll %u · Ist %u","%s · żądano %u · odczyt %u"),
+            bleState.last_field==4?"Kickstart":setting_name(bleState.last_field),unsigned(bleState.last_request),unsigned(bleState.last_read));
+        if(bleState.last_field>=5)strncat(detail," km/h",sizeof(detail)-strlen(detail)-1);
+        return detail;
+      case Result::OtherChanged:return tr("Value matches · other fields differ","Wert stimmt · andere Felder abweichend","Wartość zgodna · różnią się inne pola");
+      case Result::NoLive:return tr("No fresh LIVE after write","Keine neuen LIVE-Daten","Po zapisie brak nowych danych LIVE");
+      case Result::NoConfig:return tr("No fresh config after write","Keine neue Konfiguration","Po zapisie brak nowej konfiguracji");
+      case Result::EscTimeout:return tr("ESC · no valid reply","ESC · keine gültige Antwort","ESC · brak poprawnej odpowiedzi");
+      default:return "";
+    }
+}
+const char* blockText(){
+    if(demo_enabled)return tr("Demo · no writes","Demo · kein Schreiben","Demo · zapis wyłączony");
+    if(!bleState.connected)return tr("Connect BLE","BLE verbinden","Połącz BLE");
+    if(bleState.monitor_state==1)return tr("Starting LIVE automatically","LIVE startet automatisch","Uruchamianie LIVE");
+
+    switch(bleState.block){
+      case WriteBlock::Standstill:return tr("F1 · wait at rest for stable readings","F1 · im Stillstand auf stabile Werte warten","F1 · poczekaj na stabilne odczyty na postoju");
+      case WriteBlock::Live:return tr("No AB00 · Bluetooth > Retry LIVE","AB00 fehlt · Bluetooth > LIVE erneut","Brak AB00 · Bluetooth > Ponów LIVE");
+      case WriteBlock::Config:return tr("No AB01 · Bluetooth > Retry LIVE","AB01 fehlt · Bluetooth > LIVE erneut","Brak AB01 · Bluetooth > Ponów LIVE");
+      case WriteBlock::Motion:return tr("Motion detected","Bewegung erkannt","Wykryto ruch");
+      case WriteBlock::Mode:return tr("Select Normal or Sport in Vehicle","Im Fahrzeug Normal oder Sport wählen","Wybierz Normal lub Sport w menu Pojazd");
+      case WriteBlock::Conflict:return tr("Mode flags disagree","Modusdaten widersprüchlich","Niezgodne dane trybu");
+      case WriteBlock::Pending:return tr("Waiting for response","Warte auf Antwort","Oczekiwanie na odpowiedź");
+
+      case WriteBlock::Profile:return tr("Unknown controller profile","Unbekanntes Steuerprofil","Nieznany profil sterownika");
+      default:return tr("Waiting for BLE monitor","Warte auf BLE-Monitor","Oczekiwanie na monitor BLE");
+    }
+}
+bool canDraft(){
+    return !demo_enabled&&bleState.connected&&bleState.setting_result!=1&&
+        last_telemetry.extended_live&&last_telemetry.configuration_valid&&
+        !last_telemetry.motion_detected&&can_network;
+}
+bool ecoChoice(){return reviewMode==0&&desired_field>=1&&desired_field<=3;}
+bool fieldReady(unsigned field){
+    if(!bleState.control_ready||demo_enabled||last_telemetry.motion_detected||!can_network)return false;
+    if(field<=3)return true;
+    return bleState.advanced_ready;
+}
+bool confirmReady(){
+    return fieldReady(desired_field)&&(reviewMode==last_telemetry.mode)&&
+           (!ecoChoice()||lampChoice!=0);
+}
+lv_obj_t* sendButton=nullptr;
+lv_obj_t* sendStatus=nullptr;
+
+lv_obj_t* bootButtons[2]{};
+void updateReview(){
+    if(!sendButton||!sendStatus)return;
+    const bool ready=confirmReady();
+    enabled(sendButton,ready);
+    for(unsigned i=0;i<2;++i)if(lampChoices[i])select_btn(lampChoices[i],lampChoice==i+1);
+    const char* message=ready?tr("Wait for a new controller response.","Neue Steuergeräteantwort abwarten.","Poczekaj na nową odpowiedź sterownika."):blockText();
+    if(ready&&desired_field==escField)message=tr("One ESC request · effect unverified","Ein ESC-Befehl · Wirkung ungeprüft","Jedna próba zapisu ESC · efekt niepotwierdzony");
+    if(ecoChoice()&&!lampChoice)message=tr("Select the light setting to send.","Lichtzustand auswählen.","Wybierz stan świateł do wysłania.");
+    set_label(sendStatus,message,ready?MUTED:orange);
+}
+void reviewLamp(lv_event_t* e){
+    lampChoice=uint8_t(intptr_t(lv_event_get_user_data(e)));updateReview();
+}
 void vehicle_pick(lv_event_t* e){
     if(!can_network||!bleState.control_ready||demo_enabled||last_telemetry.motion_detected)return;
     const unsigned packed=static_cast<unsigned>(reinterpret_cast<intptr_t>(lv_event_get_user_data(e)));
+    if(!fieldReady(packed>>4))return;
     desired_field=packed>>4;desired_value=packed&15;confirm_from=NetPage::Menu;
+    reviewMode=last_telemetry.mode;
+    lampChoice=ecoChoice()?bleState.lamp_hint:0;
     open_net(NetPage::VehicleConfirm);
 }
 void vehicle_commit(lv_event_t*){
-    if(!bleState.control_ready||(desired_field>=4&&!bleState.advanced_ready)||demo_enabled||last_telemetry.motion_detected){open_net(confirm_from);return;}
+    if(!confirmReady())return;
     UiNetAction a{};a.kind=UiNetKind::VehicleSetting;a.setting_field=desired_field;a.setting_value=desired_value;
+    a.session=bleState.session;a.source_imperial=last_telemetry.imperial;a.source_mode=uint8_t(last_telemetry.mode);a.lamp_choice=ecoChoice()?lampChoice:0;
     if(queue_net(a)){bleState.control_ready=false;bleState.advanced_ready=false;bleState.setting_result=1;open_net(confirm_from);}
-}
-void vehicle_toggle(lv_event_t* e){
-    if(!can_network||!bleState.control_ready||demo_enabled||last_telemetry.motion_detected)return;
-    const unsigned i=unsigned(reinterpret_cast<intptr_t>(lv_event_get_user_data(e)));
-    if(i>1||!(last_telemetry.valid_mask&(i==0?T_HEADLIGHT:T_CRUISE)))return;
-    desired_field=uint8_t(i);desired_value=i==0?!last_telemetry.headlight:!last_telemetry.cruise_enabled;
-    confirm_from=NetPage::Menu;open_net(NetPage::VehicleConfirm);
 }
 void refresh_vehicle(){
     const auto& t=last_telemetry;
@@ -549,59 +594,67 @@ void refresh_vehicle(){
     const int vals[]={int(t.headlight),int(t.cruise_enabled),t.mode,int(t.imperial)};
     for(unsigned i=0;i<4;i++){
       const bool valid=(t.valid_mask&bits[i])&&vals[i]>=0;
-      if(vehicle_values[i])set_label(vehicle_values[i],valid?setting_value(i,vals[i]):"--",palette.ice);
-      if(i<2&&vehicle_switch[i]&&vehicle_thumb[i]){
-          const bool on=valid&&vals[i];
-          lv_obj_set_style_bg_color(vehicle_switch[i],lv_color_hex(on?palette.ice:0x33404E),0);
-          lv_obj_set_x(vehicle_thumb[i],on?45:5);
-          lv_obj_set_style_bg_color(vehicle_thumb[i],lv_color_hex(on?TEXT_DARK:TEXT),0);
-      }
+      bool flash=i==0&&t.lamp_pulsing;
+      const char* state=flash?tr("Flashing","Blinkt","Miga"):valid?setting_value(i,vals[i]):"--";
+      if(vehicle_values[i])set_label(vehicle_values[i],state,flash?orange:palette.ice);
       for(unsigned j=0;j<(i==2?3u:2u);j++)if(vehicle_buttons[i][j]){
-          const bool active=valid&&j==unsigned(vals[i]);
-          const auto bg=lv_color_hex(active?palette.ice:SURFACE_HIGH);
-          const auto border=lv_color_hex(active?palette.ice:HAIRLINE);
-          if(!lv_color_eq(lv_obj_get_style_bg_color(vehicle_buttons[i][j],0),bg))lv_obj_set_style_bg_color(vehicle_buttons[i][j],bg,0);
-          if(!lv_color_eq(lv_obj_get_style_border_color(vehicle_buttons[i][j],0),border))lv_obj_set_style_border_color(vehicle_buttons[i][j],border,0);
-          if(auto* l=lv_obj_get_child(vehicle_buttons[i][j],0))lv_obj_set_style_text_color(l,lv_color_hex(active?TEXT_DARK:TEXT),0);
+          const bool active=!flash&&valid&&j==unsigned(vals[i]);
+          select_btn(vehicle_buttons[i][j],active);
       }
     }
 }
 void refresh_advanced(){
     const auto& t=last_telemetry;
     for(unsigned i=0;i<3;i++){
-        char value[20]="--";if(t.configuration_valid)snprintf(value,sizeof(value),"%u",unsigned(t.config_limits[i+1]));
+        char value[20]="--";if(t.configuration_valid){
+            const unsigned v=t.config_limits[i+1];
+            if(t.imperial){
+                const unsigned m=air6_settings::mph10(v);
+                snprintf(value,sizeof(value),"%u.%u",m/10,m%10);
+            }else snprintf(value,sizeof(value),"%u",v);
+        }
         if(advanced_values[i])set_label(advanced_values[i],value,TEXT);
     }
+    for(int j=0;j<2;++j)if(bootButtons[j])select_btn(bootButtons[j],t.extended_live&&int(t.boot_flag)==j);
     if(advanced_values[3])set_label(advanced_values[3],t.extended_live?(t.boot_flag?"1":"0"):"--",palette.ice);
 }
 void boot_pick(lv_event_t* e){
-    if(!bleState.advanced_ready||demo_enabled||last_telemetry.motion_detected)return;
+    if(!canDraft())return;
     desired_field=uint8_t(air6_settings::Field::BootMode);
     desired_value=uint8_t(reinterpret_cast<intptr_t>(lv_event_get_user_data(e)));
-    confirm_from=NetPage::Advanced;open_net(NetPage::VehicleConfirm);
+    reviewMode=last_telemetry.mode;confirm_from=NetPage::Advanced;open_net(NetPage::VehicleConfirm);
 }
 void edit_limit(lv_event_t* e){
-    if(!bleState.advanced_ready||demo_enabled||last_telemetry.motion_detected)return;
+    if(!canDraft())return;
     limit_index=uint8_t(reinterpret_cast<intptr_t>(lv_event_get_user_data(e)));
-    if(limit_index<3)open_net(NetPage::LimitEditor);
+    if(limit_index<=escIndex)open_net(NetPage::LimitEditor);
 }
 void limit_key(lv_event_t* e){
     if(!limitField)return;
+    set_label(limitError,last_telemetry.imperial?"mph":"km/h",MUTED);
     const int key=int(reinterpret_cast<intptr_t>(lv_event_get_user_data(e)));
+    if(key==12&&last_telemetry.imperial){
+        const char* text=lv_textarea_get_text(limitField);
+        if(!strchr(text,'.'))lv_textarea_add_text(limitField,*text?".":"0.");
+        return;
+    }
     if(key==10){lv_textarea_set_text(limitField,"");return;}
     if(key==11){lv_textarea_delete_char(limitField);return;}
     if(key>=0&&key<=9){char str[2]={char('0'+key),0};lv_textarea_add_text(limitField,str);}
 }
 void limit_review(lv_event_t*){
-    if(!limitField||!bleState.advanced_ready||last_telemetry.motion_detected)return;
+    if(!limitField||!canDraft())return;
     const char* text=lv_textarea_get_text(limitField);
-    unsigned value=0;bool valid=text&&*text&&strlen(text)<=3;
-    if(valid)for(const char* p=text;*p;++p){if(*p<'0'||*p>'9'){valid=false;break;}value=value*10+unsigned(*p-'0');}
-    if(!valid||!air6_settings::valid_limit_value(value)){
-       set_label(limitError,tr("Enter 1–255","1–255 eingeben","Wpisz 1–255"),0xF6AF6D);return;
+    uint8_t value=0;
+    const bool esc=limit_index==escIndex;
+    if(!air6_settings::parseLimit(text,last_telemetry.imperial,esc,value)){
+        const char* error=esc?tr("Enter 1–60","1–60 eingeben","Wpisz 1–60"):tr("Enter 1–255","1–255 eingeben","Wpisz 1–255");
+        if(last_telemetry.imperial)error=esc?"0.6–37.3 mph":"0.6–158.4 mph";
+        set_label(limitError,error,0xF6AF6D);return;
     }
+    if(last_telemetry.imperial)snprintf(mphRequest,sizeof(mphRequest),"%.5s",text);
     desired_field=uint8_t(air6_settings::Field::Limit1)+limit_index;desired_value=uint8_t(value);
-    confirm_from=NetPage::Advanced;open_net(NetPage::VehicleConfirm);
+    reviewMode=last_telemetry.mode;confirm_from=NetPage::Advanced;open_net(NetPage::VehicleConfirm);
 }
 void refresh_configuration(){
     const auto& t=last_telemetry;
@@ -609,64 +662,84 @@ void refresh_configuration(){
     const bool flags[]={t.boot_flag,t.lock_flag,t.ambient_flag};
     for(unsigned i=0;i<3;i++)if(config_values[i+4])set_label(config_values[i+4],t.extended_live?(flags[i]?"1":"0"):"--",TEXT);
 }
-void theme_thumbnail(lv_event_t* e){
-    const unsigned i=unsigned(reinterpret_cast<intptr_t>(lv_event_get_user_data(e)));
-    Pen p=get_pen(e);const Palette pal=i==0?PRO:i==1?SPORT:APEX;
-    rect(p,0,0,130,50,0x0B1119,5);
-    if(i==2){
-        for(int j=0;j<20;j++){float a=(140+j*12)*3.14159265f/180.f,b=a+0.12f;
-            line(p,{30+int(20*cosf(a)),26+int(20*sinf(a))},{30+int(20*cosf(b)),26+int(20*sinf(b))},j<12?pal.ice:TRACK,2);}
-        rect(p,62,7,59,16,0x243542,4);rect(p,62,27,59,16,0x243542,4);
-        rect(p,67,13,32,3,pal.ice,1);rect(p,67,33,40,3,pal.transition,1);
-    }else{
-        const P a[]={{3,19},{19,5},{39,5},{49,15},{81,15},{91,5},{111,5},{127,19},{127,38},{113,47},{17,47},{3,38}};
-        polygon(p,a,0x1A2B3D);stroke(p,a,pal.ice,1);
-        for(int j=0;j<5;j++){rect(p,9,18+j*4,25-j*2,2,mix(pal.ice,pal.warm,j,4));rect(p,98+j,18+j*4,23-j*2,2,pal.transition);}
-        for(int j=0;j<9;j++)rect(p,44+j*5,18,3,2,pal.ice);
-    }
+
+void refresh_trace(){
+    if(!bleTrace)return;
+    char line[52],word[8]="----";
+    if(last_telemetry.extended_live)snprintf(word,sizeof(word),"%04X",unsigned(last_telemetry.live_word));
+    snprintf(line,sizeof(line),tr("Session %lu · F1 %s","Sitzung %lu · F1 %s","Sesja %lu · F1 %s"),
+        (unsigned long)bleState.session,word);
+    set_label(bleTrace,line,cyan);
 }
+#include "velocity_pages.inc"
 void render_net(){
     if(net){if(passwordInput)lv_textarea_set_text(passwordInput,"");lv_obj_delete(net);}
-    ssidInput=passwordInput=keyboard=formError=nullptr;limitField=limitError=nullptr;
-    memset(advanced_values,0,sizeof(advanced_values));memset(detail_values,0,sizeof(detail_values));memset(vehicle_values,0,sizeof(vehicle_values));detail_status=nullptr;memset(vehicle_buttons,0,sizeof(vehicle_buttons));memset(vehicle_switch,0,sizeof(vehicle_switch));memset(vehicle_thumb,0,sizeof(vehicle_thumb));memset(config_values,0,sizeof(config_values));memset(choices,0,sizeof(choices));
+    batteryTile=nullptr;menuTime=nullptr;ssidInput=passwordInput=keyboard=formError=nullptr;limitField=limitError=bleTrace=nullptr;
+    bootButtons[0]=bootButtons[1]=sendButton=sendStatus=nullptr;
+    memset(advanced_values,0,sizeof(advanced_values));memset(detail_values,0,sizeof(detail_values));memset(vehicle_values,0,sizeof(vehicle_values));detail_status=nullptr;memset(vehicle_buttons,0,sizeof(vehicle_buttons));memset(lampChoices,0,sizeof(lampChoices));memset(config_values,0,sizeof(config_values));memset(choices,0,sizeof(choices));
     net=panel(u.root,0,0,480,320);lv_obj_set_style_bg_color(net,lv_color_hex(BG),0);lv_obj_set_style_bg_opa(net,LV_OPA_COVER,0);lv_obj_add_flag(net,LV_OBJ_FLAG_CLICKABLE);
     const char* title=netPage==NetPage::Advanced?tr("ADVANCED","ERWEITERT","ZAAWANSOWANE"):netPage==NetPage::LimitEditor?tr("SPEED LIMIT","TEMPOLIMIT","LIMIT PRĘDKOŚCI"):netPage==NetPage::Ble?tr("BLUETOOTH / BLE","BLUETOOTH / BLE","BLUETOOTH / BLE"):netPage==NetPage::Wifi?tr("OTA / WI-FI","OTA / WLAN","OTA / WI-FI"):netPage==NetPage::WifiForm?tr("CONNECT WI-FI","WLAN VERBINDEN","POŁĄCZ WI-FI"):netPage==NetPage::Details?tr("LIVE DETAILS","LIVE-DATEN","DANE LIVE"):netPage==NetPage::Nfc?"NFC":netPage==NetPage::OtaConfirm?"OTA":tr("SETTINGS","EINSTELLUNGEN","USTAWIENIA");
-    label(net,14,10,285,FH20,TEXT,title);
-    if(netPage==NetPage::Menu||netPage==NetPage::Appearance||netPage==NetPage::Details)label(net,252,16,158,F12,last_telemetry.extended_live?GREEN:palette.ice,monitor_text(),LV_TEXT_ALIGN_RIGHT);
-    action(net,419,6,47,37,LV_SYMBOL_CLOSE,net_close,nullptr,LV_FONT_DEFAULT);
+
+    if(netPage==NetPage::Menu)title=tr("VEHICLE","FAHRZEUG","POJAZD");
+    if(netPage==NetPage::VehicleInfo)title=tr("PARAMETERS","PARAMETER","PARAMETRY");
+    if(netPage==NetPage::Appearance)title=tr("DISPLAY","DISPLAY","EKRAN");
+    if(netPage==NetPage::VehicleConfirm)title=tr("CONFIRM","BESTÄTIGEN","POTWIERDŹ");
+    if(netPage==NetPage::DeleteCard)title="NFC";
+    if(netPage==NetPage::Ota)title="OTA";
+    if(netPage==NetPage::Networks||netPage==NetPage::WifiForm||netPage==NetPage::Wifi)title="WI-FI";
+    if(netPage==NetPage::Ble||netPage==NetPage::Peer)title="BLUETOOTH";
+    if(netPage==NetPage::Details)title=tr("TELEMETRY","TELEMETRIE","TELEMETRIA");
+    header(title);
+    if(netPage==NetPage::Hub){hub();return;}
+    if(netPage==NetPage::Ble){bluetooth();return;}
+    if(netPage==NetPage::Peer){
+        label(net,22,82,430,F16,MUTED,tr("Saved device","Gespeichertes Gerät","Zapisane urządzenie"));
+        label(net,22,110,430,&dash_v22,TEXT,bleState.saved_addr);
+        radio(12,164,456,58,bleState.reconnect?tr("Auto reconnect · ON","Automatik · AN","Łącz ponownie · WŁ"):tr("Auto reconnect · OFF","Automatik · AUS","Łącz ponownie · WYŁ"),UiNetKind::BleAuto,bleState.reconnect);
+        radio(12,244,456,58,tr("Forget","Vergessen","Zapomnij"),UiNetKind::BleForget);return;
+    }
+    if(netPage==NetPage::Wifi||netPage==NetPage::Networks||netPage==NetPage::Ota){wireless();return;}
+    if(netPage==NetPage::Nfc||netPage==NetPage::DeleteCard){cards();return;}
+    if(netPage==NetPage::Appearance){displayPage();return;}
+    if(netPage==NetPage::Details){details();return;}
     if(netPage==NetPage::Confirm){
-      label(net,18,70,444,F16,MUTED,tr("Speed is not confirmed.","Geschwindigkeit nicht bestätigt.","Prędkość niepotwierdzona."));
-      label(net,18,101,444,F16,TEXT,tr("Use connections only while parked.","Verbindungen nur im Stand nutzen.","Połączenia zmieniaj tylko na postoju."));
-      action(net,18,164,444,62,tr("I am parked","Ich stehe","Jestem na postoju"),net_confirm);
+      card_bg(8,63,464,89,true);
+      label(net,22,78,436,F16,MUTED,tr("Speed is not confirmed.","Geschwindigkeit nicht bestätigt.","Prędkość niepotwierdzona."));
+      label(net,22,108,436,F16,TEXT,tr("Use connections only while parked.","Verbindungen nur im Stand nutzen.","Połączenia zmieniaj tylko na postoju."));
+      primary(action(net,18,164,444,62,tr("I am parked","Ich stehe","Jestem na postoju"),net_confirm));
       action(net,18,258,444,48,tr("Cancel","Abbrechen","Anuluj"),net_close);return;
     }
     if(netPage==NetPage::Menu){
-      tab_bar();
+
       const char* status=tr("Connect BLE for vehicle controls","BLE für Fahrzeugsteuerung verbinden","Połącz BLE, aby sterować pojazdem");
       uint32_t statusColor=MUTED;
       if(demo_enabled)status=tr("Demo: controls disabled","Demo: Steuerung gesperrt","Demo: sterowanie nieaktywne");
       else if(bleState.setting_result==1)status=tr("Waiting for scooter confirmation","Warte auf Bestätigung","Oczekiwanie na potwierdzenie");
       else if(bleState.setting_result==2){status=tr("Change confirmed by scooter","Änderung bestätigt","Zmiana potwierdzona");statusColor=GREEN;}
-      else if(bleState.setting_result==3||bleState.setting_result==4){status=tr("Not confirmed. No automatic retry.","Nicht bestätigt. Keine Wiederholung.","Brak potwierdzenia. Bez ponawiania.");statusColor=0xF6AF6D;}
-      else if(bleState.control_ready){status=tr("Parked - controls ready","Stillstand - Steuerung bereit","Postój - sterowanie gotowe");statusColor=GREEN;}
-      else if(last_telemetry.connected)status=tr("Need fresh data, stationary, Normal/Sport","Live-Daten, Stillstand, Normal/Sport","Wymagane LIVE, postój, Normal/Sport");
-      label(net,14,88,452,F12,statusColor,status);
+      else if(bleState.setting_result>=3&&resultText()[0]){status=resultText();statusColor=0xF6AF6D;}
+      else if(bleState.control_ready){
+          status=bleState.basic?tr("Parked - controls ready","Stillstand - Steuerung bereit","Postój - sterowanie gotowe"):tr("Parked · F1 LIVE only","Stillstand · nur F1 LIVE","Postój · tylko F1 LIVE");
+          statusColor=GREEN;
+      }
+      if(!bleState.control_ready&&bleState.setting_result!=1&&!resultText()[0]){status=blockText();statusColor=orange;}
+      label(net,14,74,452,F12,statusColor,status);
       for(unsigned i=0;i<2;i++){
           int x=12+int(i)*230;
-          card_bg(x,107,226,76);
-          label(net,x+13,115,142,F16,TEXT,setting_name(i));
-          vehicle_values[i]=label(net,x+13,142,120,FH20,palette.ice,"--");
-          auto* b=action(net,x+143,127,70,34,"",vehicle_toggle,reinterpret_cast<void*>(intptr_t(i)));
-          lv_obj_set_style_radius(b,17,0);vehicle_switch[i]=b;
-          auto* thumb=panel(b,5,5,20,24);lv_obj_set_style_bg_opa(thumb,LV_OPA_COVER,0);
-          lv_obj_set_style_radius(thumb,12,0);vehicle_thumb[i]=thumb;
-          if(!bleState.control_ready||demo_enabled){lv_obj_add_state(b,LV_STATE_DISABLED);lv_obj_set_style_opa(b,LV_OPA_50,LV_STATE_DISABLED);}
+          card_bg(x,100,226,84);
+          label(net,x+12,106,144,F16,TEXT,setting_name(i));
+          vehicle_values[i]=label(net,x+152,107,62,F12,palette.ice,"--",LV_TEXT_ALIGN_RIGHT);
+          for(int j=0;j<2;j++){
+              auto* b=action(net,x+7+108*j,132,104,46,setting_value(i,j),vehicle_pick,
+                            reinterpret_cast<void*>(intptr_t((i<<4)|j)),F16);
+              vehicle_buttons[i][j]=b;
+              enabled(b,fieldReady(i));
+          }
       }
       card_bg(12,190,456,57);
       label(net,23,197,144,F12,MUTED,setting_name(2));
       vehicle_values[2]=label(net,23,213,144,F16,TEXT,"--");
       for(int j=0;j<3;j++){
-          auto* b=action(net,180+j*93,198,88,40,setting_value(2,j),vehicle_pick,reinterpret_cast<void*>(intptr_t(32|j)),F12);
+          auto* b=action(net,180+j*93,196,88,44,setting_value(2,j),vehicle_pick,reinterpret_cast<void*>(intptr_t(32|j)),F12);
           vehicle_buttons[2][j]=b;
           if(!bleState.control_ready||demo_enabled){lv_obj_add_state(b,LV_STATE_DISABLED);lv_obj_set_style_opa(b,LV_OPA_50,LV_STATE_DISABLED);}
       }
@@ -674,9 +747,9 @@ void render_net(){
       label(net,23,261,74,F12,MUTED,setting_name(3));
       vehicle_values[3]=label(net,23,278,74,F16,TEXT,"--");
       for(int j=0;j<2;j++){
-          auto* b=action(net,100+j*83,261,78,40,setting_value(3,j),vehicle_pick,reinterpret_cast<void*>(intptr_t(48|j)),F12);
+          auto* b=action(net,100+j*83,259,78,44,setting_value(3,j),vehicle_pick,reinterpret_cast<void*>(intptr_t(48|j)),F12);
           vehicle_buttons[3][j]=b;
-          if(!bleState.control_ready||demo_enabled){lv_obj_add_state(b,LV_STATE_DISABLED);lv_obj_set_style_opa(b,LV_OPA_50,LV_STATE_DISABLED);}
+          if(!fieldReady(3)){lv_obj_add_state(b,LV_STATE_DISABLED);lv_obj_set_style_opa(b,LV_OPA_50,LV_STATE_DISABLED);}
       }
       auto* advanced=action(net,284,254,184,54,tr("Advanced","Erweitert","Zaawansowane"),net_open,reinterpret_cast<void*>(static_cast<intptr_t>(NetPage::Advanced)),F16);
       primary(advanced);
@@ -684,191 +757,136 @@ void render_net(){
     }
     if(netPage==NetPage::Advanced){
       const bool ready=bleState.advanced_ready&&!demo_enabled;
-      const char* status=ready?tr("Bench mode - write, then verify","Prüfstand - schreiben, dann prüfen","Postój - zapis i weryfikacja"):tr("Requires fresh metric LIVE, Normal/Sport","Metrische Live-Daten, Normal/Sport","Wymagane LIVE, km/h, Normal/Sport");
+      const char* status=ready?tr("Bench mode - write, then verify","Prüfstand - schreiben, dann prüfen","Postój - zapis i weryfikacja"):tr("Fresh LIVE required, Normal/Sport","Aktuelle LIVE-Daten, Normal/Sport","Wymagane aktualne LIVE, Normal/Sport");
       if(bleState.setting_result==1)status=tr("Waiting for controller","Warte auf Steuergerät","Oczekiwanie na sterownik");
       if(bleState.setting_result==2)status=tr("Confirmed by controller","Vom Steuergerät bestätigt","Potwierdzone przez sterownik");
-      if(bleState.setting_result==3||bleState.setting_result==4)status=tr("Not confirmed - no retry","Nicht bestätigt - kein Wiederholen","Niepotwierdzone - bez ponawiania");
-      label(net,14,48,452,F12,ready?GREEN:MUTED,status);
-      card_bg(12,66,456,62);
-      label(net,22,72,235,F12,MUTED,tr("Kickstart / start mode","Kickstart / Startmodus","Kickstart / tryb startu"));
-      advanced_values[3]=label(net,22,91,74,F22,TEXT,"--");
-      label(net,85,98,145,F12,0xF6AF6D,tr("Polarity untested","Polarität ungeprüft","Znaczenie niepotw."));
-      for(unsigned j=0;j<2;j++){auto* b=action(net,260+j*100,77,96,44,j?"1":"0",boot_pick,reinterpret_cast<void*>(intptr_t(j)),F16);if(!ready){lv_obj_add_state(b,LV_STATE_DISABLED);lv_obj_set_style_opa(b,LV_OPA_50,LV_STATE_DISABLED);}}
-      label(net,14,138,452,F12,MUTED,tr("Speed settings · controller","Tempolimits · Steuergerät","Limity prędkości · sterownik"));
+      if(bleState.setting_result>=3)status=resultText();
+      if(bleState.setting_result==5)status=tr("ESC reply matches · effect unverified","ESC-Antwort passt · Wirkung ungeprüft","Zgodna odpowiedź ESC · efekt niepotwierdzony");
+      if(bleState.setting_result==6)status=tr("ESC returned a different value","ESC meldet anderen Wert","ESC zwrócił inną wartość");
+      if(bleState.setting_result==7)status=tr("ESC error response","ESC-Fehlermeldung","Sterownik ESC zwrócił błąd");
+      if(!ready&&bleState.setting_result==0)status=blockText();
+      label(net,14,58,452,F12,ready&&bleState.setting_result<3?GREEN:orange,status);
+      card_bg(12,76,456,62);
+      label(net,22,82,235,F12,MUTED,tr("Kickstart / start mode","Kickstart / Startmodus","Kickstart / tryb startu"));
+      advanced_values[3]=label(net,22,100,74,F22,TEXT,"--");
+      label(net,85,105,145,F12,0xF6AF6D,tr("Polarity untested","Polarität ungeprüft","Znaczenie niepotw."));
+      for(unsigned j=0;j<2;j++){auto* b=action(net,260+j*100,85,96,44,j?"1":"0",boot_pick,reinterpret_cast<void*>(intptr_t(j)),F16);bootButtons[j]=b;if(!canDraft()){lv_obj_add_state(b,LV_STATE_DISABLED);lv_obj_set_style_opa(b,LV_OPA_50,LV_STATE_DISABLED);}}
+      label(net,14,149,452,F12,MUTED,last_telemetry.imperial?tr("Ride profiles · mph","Fahrprofile · mph","Profile jazdy · mph"):tr("Ride profiles · km/h","Fahrprofile · km/h","Profile jazdy · km/h"));
       for(unsigned i=0;i<3;i++){
           int x=12+i*154;
-          card_bg(x,157,148,91);
+          card_bg(x,166,148,95);
           char titleText[30];snprintf(titleText,sizeof(titleText),"%s %u",tr("Limit","Limit","Limit"),i+1);
-          label(net,x+8,163,132,F12,MUTED,titleText);
-          advanced_values[i]=label(net,x+8,180,132,F28,TEXT,"--",LV_TEXT_ALIGN_CENTER);
-          auto* b=action(net,x+5,213,138,30,tr("Edit value","Wert ändern","Zmień wartość"),edit_limit,reinterpret_cast<void*>(intptr_t(i)),F12);
-          if(!ready){lv_obj_add_state(b,LV_STATE_DISABLED);lv_obj_set_style_opa(b,LV_OPA_50,LV_STATE_DISABLED);}
+          label(net,x+8,170,132,F12,MUTED,titleText);
+          advanced_values[i]=label(net,x+8,181,132,F28,TEXT,"--",LV_TEXT_ALIGN_CENTER);
+          auto* b=action(net,x+5,214,138,44,tr("Edit value","Wert ändern","Zmień wartość"),edit_limit,reinterpret_cast<void*>(intptr_t(i)),F12);
+          if(!canDraft()){lv_obj_add_state(b,LV_STATE_DISABLED);lv_obj_set_style_opa(b,LV_OPA_50,LV_STATE_DISABLED);}
       }
-      action(net,12,270,140,40,tr("Back","Zurück","Wróć"),net_back,nullptr,F12);
-      action(net,164,270,304,40,tr("Raw parameters","Rohparameter","Surowe parametry"),net_open,reinterpret_cast<void*>(static_cast<intptr_t>(NetPage::VehicleInfo)),F12);
+
+      auto* escButton=action(net,12,268,226,44,setting_name(escField),edit_limit,reinterpret_cast<void*>(intptr_t(escIndex)),F16);
+      primary(escButton);enabled(escButton,canDraft());
+      action(net,246,268,222,44,tr("Raw parameters","Rohparameter","Surowe parametry"),net_open,reinterpret_cast<void*>(static_cast<intptr_t>(NetPage::VehicleInfo)),F12);
       refresh_advanced();return;
     }
     if(netPage==NetPage::LimitEditor){
+      const bool esc=limit_index==escIndex;
       char info[48];snprintf(info,sizeof(info),"%s %u",tr("Mode","Modus","Tryb"),limit_index+1);
-      card_bg(12,53,183,164);
-      label(net,24,61,159,F16,MUTED,info);
-      char current[24];snprintf(current,sizeof(current),"%u km/h",unsigned(last_telemetry.config_limits[limit_index+1]));
-      label(net,24,85,159,F12,MUTED,tr("Current value","Aktueller Wert","Obecna wartość"));
-      label(net,24,101,159,FH20,TEXT,current);
-      char original[8];snprintf(original,sizeof(original),"%u",unsigned(last_telemetry.config_limits[limit_index+1]));
-      limitField=input_field(23,136,161,53,original,false);
-      lv_textarea_set_accepted_chars(limitField,"0123456789");lv_textarea_set_max_length(limitField,3);
+      card_bg(12,62,183,143);
+      label(net,24,65,159,F16,MUTED,esc?tr("ESC limit","ESC-Limit","Limit ESC"):info);
+      const bool miles=last_telemetry.imperial;
+      char current[30]={},original[16]={};
+      if(!esc){
+          const unsigned value=last_telemetry.config_limits[limit_index+1];
+          if(miles){
+              const unsigned m=air6_settings::mph10(value);
+              snprintf(original,sizeof(original),"%u.%u",m/10,m%10);
+          }else snprintf(original,sizeof(original),"%u",value);
+          snprintf(current,sizeof(current),"%s %s",original,miles?"mph":"km/h");
+      }
+      label(net,24,85,159,F12,MUTED,esc?tr("Current limit unknown","Istwert unbekannt","Bieżący limit nieznany"):tr("Current value","Aktueller Wert","Obecna wartość"));
+      label(net,24,101,159,FH20,TEXT,esc?(miles?"-- mph":"-- km/h"):current);
+      limitField=input_field(23,130,miles?112:161,50,original,false);
+      if(miles)action(net,139,130,45,50,".",limit_key,reinterpret_cast<void*>(intptr_t(12)),F22);
+      lv_textarea_set_accepted_chars(limitField,miles?"0123456789.":"0123456789");
+      lv_textarea_set_max_length(limitField,miles?5:3);
       lv_obj_set_style_text_font(limitField,F28,0);lv_textarea_set_cursor_pos(limitField,LV_TEXTAREA_CURSOR_LAST);
-      limitError=label(net,24,191,159,F12,MUTED,tr("km/h · experimental","km/h · experimentell","km/h · testowe"));
+      limitError=label(net,24,183,159,F12,MUTED,miles?"mph":esc?"km/h":tr("km/h · experimental","km/h · experimentell","km/h · testowe"));
       const int keys[]={1,2,3,4,5,6,7,8,9,10,0,11};
       for(int i=0;i<12;i++){
           char digit[2]={char('0'+keys[i]),0};
           const char* caption=keys[i]==10?tr("Clear","Löschen","Wyczyść"):keys[i]==11?"DEL":digit;
-          action(net,205+(i%3)*89,53+(i/3)*64,84,59,caption,limit_key,reinterpret_cast<void*>(intptr_t(keys[i])),keys[i]>=10?F12:F22);
+          action(net,205+(i%3)*89,62+(i/3)*64,84,57,caption,limit_key,reinterpret_cast<void*>(intptr_t(keys[i])),keys[i]>=10?F12:F22);
       }
-      primary(action(net,12,225,183,48,tr("Review","Prüfen","Sprawdź"),limit_review));
-      action(net,12,280,183,29,tr("Cancel","Abbrechen","Anuluj"),net_back,nullptr,F12);
+      primary(action(net,12,211,183,48,tr("Review","Prüfen","Sprawdź"),limit_review));
+      action(net,12,266,183,45,tr("Cancel","Abbrechen","Anuluj"),net_back,nullptr,F12);
       return;
     }
     if(netPage==NetPage::VehicleInfo){
-      label(net,14,49,452,F12,palette.ice,tr("Controller configuration - read only","Steuergerät - nur lesen","Konfiguracja sterownika - odczyt"));
+      card_bg(8,76,464,191,true);
+      label(net,14,59,452,F12,palette.ice,tr("Controller configuration - read only","Steuergerät - nur lesen","Konfiguracja sterownika - odczyt"));
       const char* names[]={tr("Cruise limit byte","Tempomat-Limitwert","Limit tempomatu"),tr("Mode 1 limit byte","Modus 1 Limitwert","Limit trybu 1"),tr("Mode 2 limit byte","Modus 2 Limitwert","Limit trybu 2"),tr("Mode 3 limit byte","Modus 3 Limitwert","Limit trybu 3"),tr("Start mode flag","Startmodus-Flag","Flaga trybu startu"),tr("Lock flag","Sperr-Flag","Flaga blokady"),tr("Ambient light flag","Ambientelicht-Flag","Flaga podświetlenia")};
       for(unsigned i=0;i<7;i++){
-        int y=75+int(i)*25;card_bg(12,y,456,23);
+        int y=84+int(i)*24;
         label(net,22,y+3,315,F12,MUTED,names[i]);
         config_values[i]=label(net,354,y+3,102,F12,TEXT,"--",LV_TEXT_ALIGN_RIGHT);
       }
-      label(net,14,256,452,F12,MUTED,tr("Raw values; lock/start behavior not validated.","Rohwerte; Sperre/Start nicht verifiziert.","Surowe dane; blokada/start niepotwierdzone."));
-      action(net,12,278,456,32,tr("Back","Zurück","Wróć"),net_back,nullptr,F12);
+      label(net,14,277,452,F12,MUTED,tr("Raw values; lock/start behavior not validated.","Rohwerte; Sperre/Start nicht verifiziert.","Surowe dane; blokada/start niepotwierdzone."));
+
       refresh_configuration();return;
     }
     if(netPage==NetPage::VehicleConfirm){
-      auto* c=card_bg(12,52,456,143);
+      auto* c=card_bg(12,62,456,138);
       label(c,13,12,430,F16,MUTED,setting_name(desired_field));
       label(c,13,48,148,F12,MUTED,tr("Requested value","Neuer Wert","Nowa wartość"));
-      label(c,13,70,430,F48,palette.ice,setting_value(desired_field,desired_value));
-      if(desired_field>=5){
+      label(c,13,70,430,&dash_v22,orange,setting_value(desired_field,desired_value));
+      if(desired_field>=5&&last_telemetry.imperial){
+          char note[96];
+          snprintf(note,sizeof(note),tr("%s mph · rounded to whole km/h","%s mph · auf ganze km/h gerundet","%s mph · po zaokrągleniu do pełnych km/h"),mphRequest);
+          label(c,13,104,424,F12,cyan,note);
+      }
+      if(desired_field==escField){
+          label(c,213,50,228,F12,MUTED,tr("Separate from profiles 1–3","Getrennt von Profil 1–3","Osobno od profili 1–3"),LV_TEXT_ALIGN_RIGHT);
+          label(c,213,76,228,F16,TEXT,tr("Current limit unknown","Istwert unbekannt","Bieżący limit nieznany"),LV_TEXT_ALIGN_RIGHT);
+      }else if(desired_field>=5){
           char old[24];snprintf(old,sizeof(old),"%u km/h",unsigned(last_telemetry.config_limits[desired_field-4]));
           label(c,268,22,176,F12,MUTED,tr("Controller value","Steuergerät","W sterowniku"),LV_TEXT_ALIGN_RIGHT);
           label(c,268,42,176,FH20,TEXT,old,LV_TEXT_ALIGN_RIGHT);
       }
-      label(net,14,205,452,F12,MUTED,desired_field>=4?tr("Experimental write. Parked only. No throttle.","Testschreibzugriff. Stillstand. Kein Gas.","Zapis testowy. Postój. Nie naciskaj gazu."):tr("One setting changes. Other settings preserved.","Nur ein Parameter wird geändert.","Zmiana jednego parametru."));
-      label(net,14,226,452,F12,MUTED,tr("Wait for a new controller response.","Neue Steuergeräteantwort abwarten.","Poczekaj na nową odpowiedź sterownika."));
-      action(net,14,264,180,44,tr("Cancel","Abbrechen","Anuluj"),net_back);
-      primary(action(net,204,264,262,44,tr("Confirm","Bestätigen","Potwierdź"),vehicle_commit));
-      return;
-    }
-    if(netPage==NetPage::Appearance){
-      tab_bar();
-      label(net,14,92,440,F12,MUTED,tr("Cockpit theme","Cockpit-Design","Motyw kokpitu"));
-      const char* names[]={"KINETIC PRO","KINETIC SPORT","APEX"};
-      for(int i=0;i<3;i++){
-          auto* b=action(net,12+i*154,111,148,77,"",choose,reinterpret_cast<void*>(intptr_t(i)),F12);choices[i]=b;
-          lv_obj_set_style_border_width(b,1,0);
-          auto* preview=panel(b,9,5,130,50);lv_obj_add_event_cb(preview,theme_thumbnail,LV_EVENT_DRAW_MAIN,reinterpret_cast<void*>(intptr_t(i)));
-          label(b,i==2?22:47,15,i==2?36:55,F22,TEXT,"25",LV_TEXT_ALIGN_CENTER);
-          label(b,4,57,140,F12,TEXT,names[i],LV_TEXT_ALIGN_CENTER);
+      if(desired_field==4){
+          label(c,231,20,212,F12,MUTED,tr("Start flag · current","Startbit · aktuell","Bit startu · teraz"),LV_TEXT_ALIGN_RIGHT);
+          label(c,306,39,137,FH20,TEXT,last_telemetry.boot_flag?"1":"0",LV_TEXT_ALIGN_RIGHT);
       }
-      label(net,14,194,440,F12,MUTED,tr("Language","Sprache","Język"));
-      const char* langs[]={"English","Deutsch","Polski"};
-      for(int i=0;i<3;i++)choices[i+3]=action(net,12+i*154,215,148,41,langs[i],choose,reinterpret_cast<void*>(intptr_t(i+3)),F16);
-      action(net,12,270,156,40,tr("Cancel","Abbrechen","Anuluj"),net_back);
-      auto* apply=action(net,178,270,290,40,tr("Apply","Übernehmen","Zastosuj"),settings_apply);
-      primary(apply);
-      refresh_choice_styles();return;
+      if(ecoChoice()){
+          label(c,221,16,222,F16,TEXT,tr("Lights · ECO","Licht · ECO","Światła · ECO"));
+          label(c,221,42,222,F12,MUTED,tr("Included in this change","Wird mitgesendet","Stan wysyłany z poleceniem"));
+          for(int i=0;i<2;++i)
+              lampChoices[i]=action(c,221+i*110,70,102,48,setting_value(0,i),reviewLamp,
+                                    reinterpret_cast<void*>(intptr_t(i+1)),F16);
+      }
+      label(net,14,205,452,F12,MUTED,desired_field>=4?tr("Experimental write. Parked only. No throttle.","Testschreibzugriff. Stillstand. Kein Gas.","Zapis testowy. Postój. Nie naciskaj gazu."):tr("Confirm only at a standstill. No throttle.","Nur im Stand bestätigen. Kein Gas.","Zatwierdź tylko na postoju. Nie naciskaj gazu."));
+      sendStatus=label(net,14,226,452,F12,MUTED,"");
+      action(net,14,264,180,44,tr("Cancel","Abbrechen","Anuluj"),net_back);
+      sendButton=action(net,204,264,262,44,tr("Confirm","Bestätigen","Potwierdź"),vehicle_commit);
+      primary(sendButton);updateReview();
+      return;
     }
     if(netPage==NetPage::WifiForm){
-      action(net,310,6,103,37,tr("Connect","Verbinden","Połącz"),wifi_submit);
-      label(net,14,50,80,F12,MUTED,"SSID");ssidInput=input_field(95,43,370,42,formSsid,false);
-      label(net,14,97,80,F12,MUTED,tr("Password","Passwort","Hasło"));passwordInput=input_field(95,91,370,42,"",true);
-      formError=label(net,14,138,452,F12,MUTED,tr("Password not saved after restart","Passwort nach Neustart nicht gespeichert","Hasło nie jest zapisywane po restarcie"));
-      keyboard=lv_keyboard_create(net);lv_obj_set_align(keyboard,LV_ALIGN_TOP_LEFT);lv_obj_set_pos(keyboard,0,157);lv_obj_set_size(keyboard,480,163);lv_obj_set_style_bg_color(keyboard,lv_color_hex(0x101D2E),LV_PART_MAIN);lv_obj_set_style_bg_color(keyboard,lv_color_hex(0x23364D),LV_PART_ITEMS);lv_obj_set_style_text_color(keyboard,lv_color_hex(TEXT),LV_PART_ITEMS);lv_obj_set_style_border_color(keyboard,lv_color_hex(0x3B526D),LV_PART_ITEMS);lv_obj_set_style_bg_color(keyboard,lv_color_hex(0x23617B),LV_PART_ITEMS|LV_STATE_PRESSED);lv_keyboard_set_textarea(keyboard,formSsid[0]?passwordInput:ssidInput);return;
+      primary(action(net,342,5,129,44,tr("Connect","Verbinden","Połącz"),wifi_submit));
+      label(net,14,75,80,F12,MUTED,"SSID");ssidInput=input_field(95,61,370,42,formSsid,false);
+      label(net,14,118,80,F12,MUTED,tr("Password","Passwort","Hasło"));passwordInput=input_field(95,106,370,42,"",true);
+      formError=label(net,14,149,452,F12,MUTED,tr("Password not saved after restart","Passwort nach Neustart nicht gespeichert","Hasło nie jest zapisywane po restarcie"));
+      keyboard=lv_keyboard_create(net);lv_obj_set_align(keyboard,LV_ALIGN_TOP_LEFT);lv_obj_set_pos(keyboard,0,165);lv_obj_set_size(keyboard,480,155);lv_obj_set_style_bg_color(keyboard,lv_color_hex(BG),LV_PART_MAIN);lv_obj_set_style_bg_color(keyboard,lv_color_hex(SURFACE_HIGH),LV_PART_ITEMS);lv_obj_set_style_text_color(keyboard,lv_color_hex(TEXT),LV_PART_ITEMS);lv_obj_set_style_border_color(keyboard,lv_color_hex(silver),LV_PART_ITEMS);lv_obj_set_style_bg_color(keyboard,lv_color_hex(orange),LV_PART_ITEMS|LV_STATE_PRESSED);lv_obj_set_style_radius(keyboard,2,LV_PART_ITEMS);lv_obj_set_style_bg_color(keyboard,lv_color_hex(0x824008),LV_PART_ITEMS|LV_STATE_CHECKED);lv_obj_set_style_text_color(keyboard,lv_color_hex(TEXT),LV_PART_ITEMS|LV_STATE_CHECKED);lv_obj_add_event_cb(keyboard,wifi_submit,LV_EVENT_READY,nullptr);lv_obj_add_event_cb(keyboard,net_back,LV_EVENT_CANCEL,nullptr);lv_keyboard_set_textarea(keyboard,formSsid[0]?passwordInput:ssidInput);return;
     }
     if(netPage==NetPage::OtaConfirm){
-      label(net,14,64,452,F16,TEXT,tr("Parked with stable power?","Stillstand und stabile Versorgung?","Postój i stabilne zasilanie?"));
-      label(net,14,105,452,F12,MUTED,tr("Install signed update; do not remove power.","Signiertes Update; Strom nicht trennen.","Instalacja podpisanej wersji. Nie odłączaj zasilania."));
-      make_action(14,167,452,61,tr("Install on bench","Im Stand installieren","Instaluj na postoju"),UiNetKind::OtaInstall);
-      action(net,14,265,452,43,tr("Back","Zurück","Wróć"),net_back);return;
-    }
-    if(netPage==NetPage::Nfc){
-      tab_bar();
-      card_bg(14,91,452,83);
-      const char* status=nfcState.state==2?tr("Reader ready","Leser bereit","Czytnik gotowy"):nfcState.state==1?tr("Initializing","Initialisierung","Inicjalizacja"):nfcState.state==3?tr("Reader error","Lesefehler","Błąd czytnika"):tr("Reader off","Leser aus","Czytnik wyłączony");
-      label(net,26,101,426,FH20,nfcState.state==2?GREEN:MUTED,status);
-      char count[52];snprintf(count,sizeof(count),"%s %u / 4",tr("Cards","Karten","Karty"),unsigned(nfcState.count));
-      label(net,26,136,205,F16,TEXT,count);
-      if(nfcState.armed)label(net,242,137,209,F12,palette.ice,tr("Present card","Karte auflegen","Przyłóż kartę"));
-      make_action(14,180,220,44,tr("Enable reader","Leser an","Włącz czytnik"),UiNetKind::NfcOn);
-      make_action(246,180,220,44,tr("Disable reader","Leser aus","Wyłącz czytnik"),UiNetKind::NfcOff);
-      if(nfcState.state==2)make_action(14,231,452,48,tr("Enroll next card","Karte speichern","Dodaj kartę"),UiNetKind::NfcEnroll);
-      label(net,14,295,452,F12,0xF6AF6D,tr("Local NFC only; scooter lock not verified","NFC lokal; Rollersperre nicht verifiziert","NFC lokalne; blokada pojazdu niepotwierdzona"));
-      return;
-    }
-    if(netPage==NetPage::Details){
-      tab_bar();
-      const char* titles[]={tr("Battery","Akku","Akumulator"),tr("Voltage","Spannung","Napięcie"),tr("Current","Strom","Prąd"),tr("Electrical power","Elektrische Leistung","Moc elektryczna"),
-        tr("Controller temp.","Regler-Temp.","Temp. sterownika"),tr("Motor temp.","Motor-Temp.","Temp. silnika"),tr("Trip","Strecke","Dystans"),tr("Odometer","Kilometerstand","Przebieg"),
-        tr("Speed","Tempo","Prędkość"),tr("Cruise enable","Tempomat","Tempomat")};
-      for(unsigned i=0;i<9;i++){
-        int x=12+int(i%3)*154,y=91+int(i/3)*66;
-        card_bg(x,y,148,61);
-        label(net,x+10,y+6,130,F12,MUTED,titles[i]);
-        detail_values[i]=label(net,x+10,y+25,130,F22,TEXT,"--");
-      }
-      label(net,14,296,88,F12,MUTED,titles[9]);
-      detail_values[9]=label(net,100,294,76,F16,palette.ice,"--");
-      detail_status=label(net,180,296,288,F12,MUTED,tr("* = provisional measurement","* = vorläufiger Messwert","* = odczyt wstępny"),LV_TEXT_ALIGN_RIGHT);ui_update(last_telemetry);return;
-    }
-    tab_bar();
-    const bool isBle=netPage==NetPage::Ble;
-    UiRadioPhase phase=isBle?bleState.phase:wifiState.phase;
-    const bool busy=phase==UiRadioPhase::Scanning||phase==UiRadioPhase::Connecting;
-    const bool linked=isBle?bleState.connected:wifiState.connected;
-    label(net,14,89,452,F16,linked?GREEN:MUTED,phase_text(phase,linked));
-    if(isBle){
-      if(!busy&&!linked&&!wifiState.radio_on)make_action(14,113,220,40,tr("Scan BLE","BLE suchen","Skanuj BLE"),UiNetKind::BleScan);
-      if(linked)make_action(246,113,220,40,tr("Disconnect","Trennen","Rozłącz"),UiNetKind::BleDisconnect);
-    }else{
-      if(!busy&&!linked&&!bleState.connected&&!demo_enabled){make_action(14,113,141,40,tr("Scan Wi-Fi","WLAN suchen","Skanuj Wi-Fi"),UiNetKind::WifiScan);action(net,169,113,141,40,tr("Manual SSID","Manuell","Ręcznie"),wifi_manual);}
-      if(wifiState.radio_on)make_action(324,113,142,40,tr("Wi-Fi OFF","WLAN AUS","Wi-Fi WYŁ"),UiNetKind::WifiDisconnect);
-    }
-    const int count=isBle?bleState.count:wifiState.count;
-    const int maxPage=count?(count-1)/3:0;if(pageIndex>maxPage)pageIndex=uint8_t(maxPage);
-    if(isBle&&wifiState.radio_on)label(net,14,170,452,F16,MUTED,tr("Turn off OTA Wi-Fi first.","Zuerst OTA-WLAN ausschalten.","Najpierw wyłącz Wi-Fi OTA."));
-    else if(isBle&&linked){
-      card_bg(14,161,452,116);
-      label(net,26,171,426,F16,last_telemetry.extended_live?GREEN:palette.ice,monitor_text());
-      label(net,26,199,426,F12,MUTED,tr("FFF2: speed, indicators | F1F2: extended data","FFF2: Tempo, Blinker | F1F2: weitere Daten","FFF2: prędkość, kierunki | F1F2: pełne dane"));
-      if(bleState.monitor_state==3)make_action(26,227,420,39,tr("Retry extended live","Live erneut starten","Ponów odczyt rozszerzony"),UiNetKind::BleMonitorRetry);
-    }
-    else if(!isBle&&bleState.connected){label(net,14,170,452,F16,MUTED,tr("Disconnect BLE before OTA.","Vor OTA BLE trennen.","Rozłącz BLE przed OTA."));}
-    else if(!isBle&&(linked||wifiState.ota_state==uint8_t(OtaState::ReadyToReboot))){
-      label(net,14,160,452,F12,MUTED,wifiState.ota_message);
-      if(wifiState.ota_version[0])label(net,14,185,452,F16,TEXT,wifiState.ota_version);
-      const auto state=static_cast<OtaState>(wifiState.ota_state);
-      if(state==OtaState::Available)action(net,14,217,452,54,tr("Review installation","Installation prüfen","Sprawdź instalację"),net_open,reinterpret_cast<void*>(static_cast<intptr_t>(NetPage::OtaConfirm)));
-      else if(state==OtaState::ReadyToReboot)make_action(14,217,452,54,tr("Restart on bench","Im Stand neu starten","Restart na postoju"),UiNetKind::OtaReboot);
-      else if(state!=OtaState::Disabled&&state!=OtaState::Checking&&state!=OtaState::Downloading)make_action(14,217,452,54,tr("Check update","Update suchen","Sprawdź aktualizację"),UiNetKind::OtaCheck);
-    }
-    else if(!busy){
-        for(int row=0;row<3;row++){
-            int i=pageIndex*3+row;if(i>=count)break;char line[110];
-            if(isBle){const auto& d=bleState.devices[i];snprintf(line,sizeof(line),"%.33s  %s  %d dBm",d.name,d.address,int(d.rssi));}
-            else {const auto& n=wifiState.networks[i];snprintf(line,sizeof(line),"%.32s  %s  %d dBm",n.ssid,n.secured?"WPA":"OPEN",int(n.rssi));}
-            action(net,14,159+row*42,452,39,line,isBle?ble_pick:wifi_pick,reinterpret_cast<void*>(static_cast<intptr_t>(i)),F12);
-        }
-        if(count==0)label(net,14,174,452,F16,MUTED,isBle?tr("Turn on your scooter and close its app.","Scooter einschalten und App schließen.","Włącz hulajnogę i zamknij jej aplikację."):tr("Scan or enter network name manually.","Suchen oder Netzwerkname eingeben.","Skanuj lub wpisz nazwę sieci ręcznie."));
-    }
-    if(!isBle&&!linked)label(net,14,292,170,F12,MUTED,tr("OTA only","Nur OTA","Tylko OTA"));
-    if(!busy&&!(isBle&&linked)&&!(!isBle&&linked)&&count>3){
-      if(pageIndex>0)action(net,322,287,67,30,"<",net_page_step,reinterpret_cast<void*>(static_cast<intptr_t>(-1)));
-      if(pageIndex<maxPage)action(net,399,287,67,30,">",net_page_step,reinterpret_cast<void*>(static_cast<intptr_t>(1)));
+      card_bg(8,64,464,98,true);
+      label(net,23,80,434,&dash_v16,TEXT,tr("Parked with stable power?","Stillstand und stabile Versorgung?","Postój i stabilne zasilanie?"));
+      label(net,23,116,434,F12,MUTED,tr("Install signed update; do not remove power.","Signiertes Update; Strom nicht trennen.","Instalacja podpisanej wersji. Nie odłączaj zasilania."));
+      radio(14,179,452,61,tr("Install on bench","Im Stand installieren","Instaluj na postoju"),UiNetKind::OtaInstall,true);
+    return;
     }
 }
-
 void choose(lv_event_t* e){
     int i=static_cast<int>(reinterpret_cast<intptr_t>(lv_event_get_user_data(e)));
-    if(i<3)draft.theme=static_cast<KineticTheme>(i);else draft.language=static_cast<UiLanguage>(i-3);
+    if(i<4)draft.theme=static_cast<KineticTheme>(i);else draft.language=static_cast<UiLanguage>(i-4);
     refresh_choice_styles();
 }
 void settings_apply(lv_event_t*){
@@ -878,7 +896,7 @@ void settings_apply(lv_event_t*){
 void open_settings(lv_event_t*){
     if(net||!can_network)return;
     if(need_net_ack){open_net(NetPage::Confirm);return;}
-    netAck=true;open_net(NetPage::Menu);
+    netAck=true;open_net(NetPage::Hub);
 }
 bool available(const Telemetry& t,uint32_t bit,float v=0) {
     return t.connected && (t.valid_mask & bit)!=0 && std::isfinite(v);
@@ -897,14 +915,16 @@ void clock_update() {
     if(!localtime_r(&now,&tm)) return;
     char buf[8];
     std::strftime(buf,sizeof(buf),"%H:%M",&tm);
-    set_label(u.clock,buf);
+    set_label(u.clock,buf);if(menuTime)set_label(menuTime,buf,cyan);
 }
+
+#include "velocity_dash.inc"
 }
 
 void ui_init() {
     lv_obj_t* screen=lv_screen_active();
     if(u.root) lv_obj_delete(u.root);
-    settings=nullptr;net=nullptr;netPage=NetPage::None;netAck=false;ssidInput=passwordInput=keyboard=formError=nullptr;u=Ui{};
+    settings=nullptr;net=nullptr;menuTime=nullptr;netPage=NetPage::None;netAck=false;ssidInput=passwordInput=keyboard=formError=nullptr;u=Ui{};for(auto& i:icons)i=Icon{};
     lv_obj_set_style_bg_color(screen,lv_color_hex(BG),LV_PART_MAIN);
     lv_obj_set_style_bg_opa(screen,LV_OPA_COVER,LV_PART_MAIN);
     lv_obj_remove_flag(screen,LV_OBJ_FLAG_SCROLLABLE);
@@ -912,6 +932,7 @@ void ui_init() {
     lv_obj_set_style_bg_color(u.root,lv_color_hex(BG),LV_PART_MAIN);
     lv_obj_set_style_bg_opa(u.root,LV_OPA_COVER,LV_PART_MAIN);
     u.background=panel(u.root,0,0,480,320);
+    if(velocity()){velocity_init();clock_update();return;}
     lv_obj_add_event_cb(u.background,backdrop,LV_EVENT_DRAW_MAIN,nullptr);
     u.clock=label(u.root,14,10,75,F16,UNAVAILABLE,"--:--");
     u.mode=label(u.root,168,10,133,F16,demo_enabled?0xF6AF6D:UNAVAILABLE,demo_enabled?"DEMO":tr("OFFLINE","OFFLINE","OFFLINE"),LV_TEXT_ALIGN_CENTER);
@@ -973,8 +994,21 @@ void ui_init() {
     create_icon(Temp,u.root,453,283,14,25);
     clock_update();
 }
+static void fit(lv_obj_t* l,const lv_font_t* font,int width){
+    auto* text=lv_label_get_text(l);
+    if(lv_text_get_width(text,strlen(text),font,0)>width)font=&dash_v16;
+    if(lv_text_get_width(text,strlen(text),font,0)>width)font=F12;
+    if(lv_obj_get_style_text_font(l,0)!=font)lv_obj_set_style_text_font(l,font,0);
+}
 void ui_update(const Telemetry& t) {
+    if(netPage==NetPage::Details&&batteryTile&&(t.battery_pct!=last_telemetry.battery_pct||((t.valid_mask^last_telemetry.valid_mask)&T_BATTERY)))lv_obj_invalidate(batteryTile);
+    const bool draftChanged=t.configuration_valid!=last_telemetry.configuration_valid||t.extended_live!=last_telemetry.extended_live||t.imperial!=last_telemetry.imperial;
+    const bool changedConfig=t.config_flags!=last_telemetry.config_flags||t.boot_flag!=last_telemetry.boot_flag||memcmp(t.config_limits,last_telemetry.config_limits,4);
+    bool changedStream=t.connected!=last_telemetry.connected||t.extended_live!=last_telemetry.extended_live||bool(t.valid_mask)!=bool(last_telemetry.valid_mask);
+    const bool modeChanged=t.mode!=last_telemetry.mode;
     last_telemetry=t;
+    if(changedStream&&netPage==NetPage::Ble)render_net();
+    if(netPage==NetPage::Ble)refresh_trace();
     if(!u.root) return;
     const bool speedTrusted=(t.valid_mask&T_SPEED)!=0&&(!t.speed_provisional||(t.speed_kmh==0&&!t.motion_detected));
     can_settings=ui_settings_allowed(demo_enabled,t.connected,speedTrusted,t.speed_kmh);
@@ -986,8 +1020,12 @@ void ui_update(const Telemetry& t) {
         can_settings=false;can_network=false;need_net_ack=false;
     }
     if(!can_settings && settings)close_settings();
-    if(!can_network&&net){close_net();memset(&nextNet,0,sizeof(nextNet));}
-    if(netPage==NetPage::Menu)refresh_vehicle();
+    if(!can_network&&net){close_net();memset(&nextNet,0,sizeof(nextNet));if(nfcState.armed)nextNet.kind=UiNetKind::NfcCancel;}
+    if(netPage==NetPage::Advanced&&draftChanged)render_net();
+    if((netPage==NetPage::LimitEditor||(netPage==NetPage::VehicleConfirm&&desired_field>=4))&&
+        (draftChanged||changedConfig||modeChanged))open_net(NetPage::Advanced);
+    if(netPage==NetPage::VehicleConfirm&&desired_field<4&&modeChanged)open_net(NetPage::Menu);
+    if(netPage==NetPage::Menu){if(modeChanged)render_net();else refresh_vehicle();}
     if(netPage==NetPage::VehicleInfo)refresh_configuration();
     if(netPage==NetPage::Advanced)refresh_advanced();
     const bool imperial=(t.valid_mask&T_UNITS)&&t.imperial&&!demo_enabled;
@@ -996,16 +1034,18 @@ void ui_update(const Telemetry& t) {
         const TelemetryBit bits[]={T_BATTERY,T_VOLTAGE,T_CURRENT,T_POWER,T_TEMP,T_MOTOR_TEMP,T_TRIP,T_ODO,T_SPEED};
         const char* formats[]={"%.0f%%","%.1f V","%.1f A","%.1f W","%.0f °C","%.0f °C",imperial?"%.1f mi":"%.1f km",imperial?"%.1f mi":"%.1f km",imperial?"%.0f mph":"%.0f km/h"};
         for(unsigned i=0;i<9;i++){
-          char value[35]="--";const bool valid=(t.valid_mask&bits[i])!=0;
+          char value[35]="--";const bool valid=available(t,bits[i],values[i]);
           const bool provisional=!demo_enabled&&((i==0&&t.battery_provisional)||(i==1&&t.voltage_provisional)||(i==8&&t.speed_provisional));
           if(valid){snprintf(value,sizeof(value),formats[i],values[i]);if(provisional&&strlen(value)<sizeof(value)-2)strcat(value,"*");}
           set_label(detail_values[i],value,valid?(provisional?0xF6AF6D:TEXT):UNAVAILABLE);
         }
+        for(int i=0;i<8;i++)fit(detail_values[i],&dash_v22,93);
+        set_label(detail_status,monitor_text(),cyan);
         set_label(detail_values[9],(t.valid_mask&T_CRUISE)?setting_value(1,t.cruise_enabled):"--",TEXT);
     }
     const bool speed=available(t,T_SPEED,t.speed_kmh), battery=available(t,T_BATTERY,t.battery_pct);
     const bool power=available(t,T_POWER,t.power_w), temp=available(t,T_TEMP,t.temp_c);
-    const lv_font_t* speedFont=(!apex()&&speed&&t.speed_kmh>=99.5f)?F48:&dash_speed_84;
+    const lv_font_t* speedFont=velocity()?&dash_v96:(!apex()&&speed&&t.speed_kmh>=99.5f)?F48:&dash_speed_84;
     if(lv_obj_get_style_text_font(u.speed,0)!=speedFont)lv_obj_set_style_text_font(u.speed,speedFont,0);
     number(u.speed,t.speed_kmh,speed,"%.0f");
     set_label(u.speed_unit,speed&&t.speed_provisional&&!demo_enabled?(imperial?"mph*":"km/h*"):(imperial?"mph":"km/h"),speed&&t.speed_provisional&&!demo_enabled?0xF6AF6D:MUTED);
@@ -1013,8 +1053,8 @@ void ui_update(const Telemetry& t) {
     number(u.battery,t.battery_pct,battery,"%.0f%%","--%");
     const bool batteryTest=battery&&t.battery_provisional&&!demo_enabled;
     set_label(u.battery_label,batteryTest?tr("BATTERY*","AKKU*","AKUM.*"):tr("BATTERY","AKKU","AKUMULATOR"),batteryTest?0xF6AF6D:MUTED);
-    const lv_font_t* powerFont=power&&fabsf(t.power_w)>=999.5f?F22:(apex()?&lv_font_montserrat_32:F28);
-    if(lv_obj_get_style_text_font(u.power,0)!=powerFont)lv_obj_set_style_text_font(u.power,powerFont,0);
+    const lv_font_t* powerFont=velocity()?&dash_v32:power&&fabsf(t.power_w)>=999.5f?F22:(apex()?&lv_font_montserrat_32:F28);
+    if(!velocity()&&lv_obj_get_style_text_font(u.power,0)!=powerFont)lv_obj_set_style_text_font(u.power,powerFont,0);
     number(u.power,t.power_w,power,"%.0f W","-- W");
     number(u.volts,t.voltage_v,available(t,T_VOLTAGE,t.voltage_v),"%.1f V","-- V");
     number(u.amps,t.current_a,available(t,T_CURRENT,t.current_a),"%.1f A","-- A");
@@ -1023,15 +1063,23 @@ void ui_update(const Telemetry& t) {
     number(u.odo,t.odo_km,available(t,T_ODO,t.odo_km),imperial?"%.1f mi":"%.1f km",imperial?"-- mi":"-- km");
     number(u.avg,t.avg_kmh,available(t,T_AVG,t.avg_kmh),imperial?"%.1f mph":"%.1f km/h",imperial?"-- mph":"-- km/h");
     number(u.temp,t.temp_c,temp,"%.0f\xC2\xB0" "C","--\xC2\xB0" "C");
-    if(demo_enabled) set_label(u.mode,"DEMO",0xF6AF6D);
-    else if(!t.connected) set_label(u.mode,"OFFLINE",UNAVAILABLE);
-    else if(!t.valid_mask) set_label(u.mode,tr("NO DATA","KEINE DATEN","BRAK DANYCH"),UNAVAILABLE);
+    if(demo_enabled&&!velocity()) set_label(u.mode,"DEMO",0xF6AF6D);
+    else if(!t.connected) set_label(u.mode,"OFFLINE",velocity()?TEXT:UNAVAILABLE);
+    else if(!t.valid_mask) set_label(u.mode,tr("NO DATA","KEINE DATEN","BRAK DANYCH"),velocity()?TEXT:UNAVAILABLE);
     else if(!available(t,T_MODE) || t.mode<0 || t.mode>2) set_label(u.mode,tr("MODE --","MODUS --","TRYB --"),UNAVAILABLE);
     else {
         const char* modes[]={"ECO",tr("NORMAL","NORMAL","NORMALNY"),"SPORT"};
         set_label(u.mode,modes[t.mode]);
     }
-    update_gauge(speedGauge,speed?t.speed_kmh/(imperial?25.0f:40.0f):0,apex()?30:20);
+    if(velocity()){
+       update_ride(t);
+       int step=imperial?6:10;
+       if(speed&&t.speed_kmh>step*5)step=int(ceilf(t.speed_kmh/25))*5;
+       for(int i=0;i<6;i++){char mark[12];snprintf(mark,sizeof(mark),"%d",i*step);set_label(speedMarks[i],mark);}
+       update_gauge(speedGauge,speed?t.speed_kmh/(step*5):0,25);
+       fit(u.mode,&dash_v16,81);fit(u.power,&dash_v32,110);fit(u.range,&dash_v32,143);fit(u.amps,&dash_v16,88);fit(u.battery,&dash_v32,110);
+       for(auto* l:{u.trip,u.odo,u.avg,u.temp})fit(l,&dash_v22,107);
+    }else update_gauge(speedGauge,speed?t.speed_kmh/(imperial?25.0f:40.0f):0,apex()?30:20);
     update_gauge(batteryGauge,battery?t.battery_pct/100.0f:0,10);
     // 1.2 kW is a fixed visual scale based on the stated peak rating, not a claim about the controller limit.
     update_gauge(motorGauge,power?fabsf(t.power_w)/1200.0f:0,10);
@@ -1041,7 +1089,7 @@ void ui_update(const Telemetry& t) {
     icon_state(Ble,t.connected&&!demo_enabled?1:0);
     icon_state(Lamp,available(t,T_HEADLIGHT)?(t.headlight?1:0):-1);
     const bool cruise=available(t,T_CRUISE);
-    set_label(u.cruise,cruise?(t.cruise_enabled?tr("CC ON","CC AN","CC WŁ"):tr("CC OFF","CC AUS","CC WYŁ")):"CC --",cruise?(t.cruise_enabled?GREEN:0x7087A1):UNAVAILABLE);
+    set_label(u.cruise,cruise?(t.cruise_enabled?tr("CC ON","CC AN","CC WŁ"):tr("CC OFF","CC AUS","CC WYŁ")):"CC --",cruise?(t.cruise_enabled?GREEN:(velocity()?TEXT:0x7087A1)):UNAVAILABLE);
     icon_state(Battery,battery?static_cast<int>(fmaxf(0,fminf(100,t.battery_pct))):-1);
     icon_state(Temp,temp?1:-1);
     clock_update();
@@ -1065,15 +1113,31 @@ void ui_set_demo(bool enabled) {
     if(demo_enabled==enabled) return;
     demo_enabled=enabled;
     if(u.root) {
-        if(enabled) {set_label(u.mode,"DEMO",0xF6AF6D); icon_state(Ble,0);}
-        else ui_update(Telemetry{});  // Clear simulated readings immediately.
+        ui_init();ui_update(Telemetry{});  // Clear simulated readings immediately.
     }
 }
 
+bool ui_radio_menu_active(){
+    return netPage==NetPage::Wifi||netPage==NetPage::Networks||netPage==NetPage::WifiForm||netPage==NetPage::Ota||netPage==NetPage::OtaConfirm;
+}
 void ui_set_networks(const UiBleSnapshot& ble,const UiWifiSnapshot& wifi){
     bool bleChange=memcmp(&bleState,&ble,sizeof(ble))!=0,wifiChange=memcmp(&wifiState,&wifi,sizeof(wifi))!=0;
+    const bool sameSession=bleState.session==ble.session;
+    if(netPage==NetPage::Ble&&ble.phase!=bleState.phase)pageIndex=0;
     bleState=ble;wifiState=wifi;
-    if((netPage==NetPage::Ble&&(bleChange||wifiChange))||(netPage==NetPage::Wifi&&(wifiChange||bleChange))||((netPage==NetPage::Menu||netPage==NetPage::Advanced)&&bleChange))render_net();
+    if(netPage==NetPage::Peer&&bleChange){
+        if(!ble.saved||ble.connected)open_net(NetPage::Ble);
+        else render_net();
+        return;
+    }
+    const bool editor=netPage==NetPage::LimitEditor;
+    if((editor||netPage==NetPage::VehicleConfirm)&&(!sameSession||((editor||desired_field>=4)?!canDraft():!fieldReady(desired_field)))){
+        open_net(netPage==NetPage::LimitEditor?NetPage::Advanced:confirm_from);return;
+    }
+    if(netPage==NetPage::VehicleConfirm)updateReview();
+    if(netPage==NetPage::WifiForm&&ble.connected){open_net(NetPage::Wifi);return;}
+    if(netPage==NetPage::OtaConfirm&&(!wifi.connected||wifi.ota_state!=uint8_t(OtaState::Available))){open_net(NetPage::Ota);return;}
+    if((netPage==NetPage::Ble&&(bleChange||wifiChange))||((netPage==NetPage::Wifi||netPage==NetPage::Networks||netPage==NetPage::Ota)&&(wifiChange||bleChange))||((netPage==NetPage::Menu||netPage==NetPage::Advanced)&&bleChange))render_net();
 }
 bool ui_take_net_action(UiNetAction& a){
     if(nextNet.kind==UiNetKind::None)return false;
@@ -1081,6 +1145,6 @@ bool ui_take_net_action(UiNetAction& a){
 }
 
 void ui_set_nfc(const UiNfcSnapshot& nfc){
-    const bool changed=nfc.state!=nfcState.state||nfc.count!=nfcState.count||nfc.armed!=nfcState.armed;
+    const bool changed=memcmp(&nfc,&nfcState,sizeof(nfc))!=0;
     nfcState=nfc;if(changed&&netPage==NetPage::Nfc)render_net();
 }

@@ -13,6 +13,7 @@
 #include <mbedtls/sha256.h>
 #include <mbedtls/version.h>
 #include <cstring>
+#include <ctime>
 
 namespace {
 constexpr char kRepo[] = "voltex-at/Dashboard-";
@@ -104,7 +105,8 @@ void fail(const char* message) {
     setState(OtaState::Error, message, 0, "");
 }
 
-bool startGet(HTTPClient& http, WiFiClientSecure& client, const char* initialUrl) {
+bool startGet(HTTPClient& http, WiFiClientSecure& client, const char* initialUrl, int& status) {
+    status=0;
     String url(initialUrl);
     const char* headers[] = {"Location", "Content-Encoding"};
     for (unsigned hop = 0; hop <= 4; ++hop) {
@@ -119,6 +121,7 @@ bool startGet(HTTPClient& http, WiFiClientSecure& client, const char* initialUrl
         // Keep the response body unencoded. OTA writes bytes directly to flash.
         http.addHeader("Accept-Encoding", "identity");
         int code = http.GET();
+        status=code;
         if (code == HTTP_CODE_OK) {
             String encoding = http.header("Content-Encoding");
             return encoding.length() == 0 || encoding.equalsIgnoreCase("identity");
@@ -199,6 +202,7 @@ ManifestResult parseManifest(const char* body, size_t length, Manifest& manifest
         !boardToken(board) || strcmp(board, targetBoard) != 0 || size == 0 ||
         !decodeDigest(digest, manifest.digest)) return ManifestResult::Invalid;
 
+    if (doc["repo"].is<const char*>() && strcmp(doc["repo"].as<const char*>(), kRepo)) return ManifestResult::Invalid;
     // Bind asset to this exact public repository and release version.
     char expectedUrl[256];
     snprintf(expectedUrl, sizeof(expectedUrl), "%sdownload/v%s/firmware.bin", kReleaseBase, versionText);
@@ -220,20 +224,36 @@ ManifestResult parseManifest(const char* body, size_t length, Manifest& manifest
     return ManifestResult::Newer;
 }
 
+// Fail closed if SNTP has not supplied a usable date for X.509 validation.
+bool waitForClock() {
+    const uint32_t started=millis();
+    while (time(nullptr)<1704067200) {
+        if (WiFi.status()!=WL_CONNECTED || millis()-started>=20000) return false;
+        vTaskDelay(pdMS_TO_TICKS(100));
+    }
+    return true;
+}
+
 void checkForUpdate() {
     if (WiFi.status() != WL_CONNECTED) return fail("Connect Wi-Fi to check for updates.");
     WiFiClientSecure client;
     HTTPClient http;
-    if (!startGet(http, client, kManifestUrl)) {
+    if (time(nullptr)<1704067200) setState(OtaState::Checking,"Waiting for network time.");
+    if (!waitForClock()) return fail("Clock not synced. Check internet and NTP, then retry.");
+    setState(OtaState::Checking,"Checking GitHub Releases.");
+    int code=0;
+    if (!startGet(http, client, kManifestUrl, code)) {
         http.end();
-        return fail("Could not fetch verified HTTPS manifest.");
+        if (code==404) return fail("No ota.json in the latest public GitHub release.");
+        if (code<0) return fail("GitHub HTTPS failed. Check time, network and CA.");
+        return fail("GitHub manifest request failed or redirect refused.");
     }
     int length = http.getSize();
     if (length <= 0 || static_cast<size_t>(length) > kMaxManifest) {
         http.end();
         return fail("Manifest size is invalid or unknown.");
     }
-    char body[kMaxManifest + 1] = {};
+    static char body[kMaxManifest + 1];  // Single OTA worker. Keep TLS stack space free.
     auto* stream = http.getStreamPtr();
     size_t offset = 0;
     uint32_t started = millis();
@@ -270,8 +290,9 @@ void installUpdate() {
         return fail("No compatible inactive app slot.");
     WiFiClientSecure client;
     HTTPClient http;
-    if (!startGet(http, client, candidate.url)) {
-        http.end(); return fail("Could not fetch verified HTTPS image.");
+    int code=0;
+    if (!startGet(http, client, candidate.url, code)) {
+        http.end(); return fail(code==404?"No firmware.bin for this version.":"Could not fetch verified HTTPS image.");
     }
     int size = http.getSize();
     auto* stream = http.getStreamPtr();
@@ -349,7 +370,7 @@ bool ota_init(const char* runningVersion, const char* boardId,
         setState(OtaState::Disabled, "OTA unavailable: invalid firmware version/board.");
         return false;
     }
-    if (!caPem || !*caPem || !signingPublicKeyPem || !*signingPublicKeyPem) {
+    if (!starts(caPem, "-----BEGIN CERTIFICATE-----") || !starts(signingPublicKeyPem, "-----BEGIN PUBLIC KEY-----")) {
         setState(OtaState::Disabled, "OTA unavailable: trusted CA/public key not provisioned.");
         return false;
     }

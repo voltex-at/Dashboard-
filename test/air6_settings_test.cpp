@@ -1,3 +1,5 @@
+#include <cstdio>
+#include <initializer_list>
 #include "air6_settings.h"
 #include <cassert>
 int main(){
@@ -59,7 +61,48 @@ int main(){
     l.frame.control_word|=0x20;l.stamp=c.stamp=280;
     assert(confirmed(cmd,l,c,7,270,290,Field::BootMode));
     l.frame.control_word|=0x40;
-    assert(!encode(l,c,7,290,Field::Limit3,25,cmd));
+    assert(encode(l,c,7,290,Field::Limit3,25,cmd)&&cmd.bytes[7]==25&&(cmd.bytes[3]&64));
+    assert(encode(l,c,7,290,Field::BootMode,0,cmd)&&(cmd.bytes[3]&64));
+    uint8_t wire=0;
+    for(unsigned i=1;i<=255;++i){
+        char input[32];unsigned v=mph10(i);
+        snprintf(input,sizeof(input),"%u.%u",v/10,v%10);
+        assert(parseLimit(input,true,false,wire)&&wire==i);
+        assert(parseLimit(input,true,true,wire)==(i<=60));
+        snprintf(input,sizeof(input),"%u",i);
+        assert(parseLimit(input,false,false,wire)&&wire==i);
+    }
+    for(const char* x:{"","-1","1.","0","158.5","0.1","1..2","1.12","9999"," 1","1e2"})
+        assert(!parseLimit(x,true,false,wire));
+    assert(!parseLimit("37.4",true,true,wire)&&!parseLimit("12.4",false,false,wire));
+    assert(parseLimit("12.4",true,false,wire)&&wire==20);
+    assert(parseLimit("15",true,false,wire)&&wire==24);
+    assert(parseLimit("18.6",true,false,wire)&&wire==30);
+    puts("PASS: mph and km/h, 255 profile values, 60 ESC conversions, bounds and unit preservation");
+
     l.frame.control_word&=~0x40;l.frame.speed_word_b=1;
     assert(!encode(l,c,7,290,Field::Limit3,25,cmd));
+    l.frame.speed_word_b=0;l.parked=l.stable_stop=true;l.stamp=c.stamp=300;
+    l.frame.control_word=0x0C01;l.frame.mode=1;
+    const uint8_t escExpected[]={1,0x17,0,0x20,0,1,0,0x20,0,1,2,0,0xC8,0x53,0x32};
+    assert(encode(l,c,7,300,Field::EscLimit,20,cmd));
+    assert(cmd.size==sizeof(escExpected)&&!memcmp(cmd.bytes,escExpected,sizeof(escExpected)));
+    assert(!confirmed(cmd,l,c,7,280,300,Field::EscLimit));
+    assert(escResponse(escExpected,sizeof(escExpected),200)==Result::Idle);
+    for(unsigned i=1;i<=60;++i){
+        assert(encode(l,c,7,300,Field::EscLimit,i,cmd));
+        assert(cmd.size==15&&zyd_candidate::readBe16(cmd.bytes+11)==i*10);
+    }
+    assert(!valid_esc_value(0)&&!valid_esc_value(61)&&!valid_esc_value(256));
+    assert(!encode(l,c,7,300,Field::EscLimit,61,cmd));
+    assert(!encode(l,c,8,300,Field::EscLimit,20,cmd));
+    assert(!encode(l,c,7,951,Field::EscLimit,20,cmd));
+    assert(encode(l,c,7,300,Field::Limit3,25,cmd)&&cmd.size==10);
+    l.stable_stop=false;assert(!encode(l,c,7,300,Field::EscLimit,20,cmd));l.stable_stop=true;
+    l.frame.mode=0;l.frame.control_word=0x0C00;
+    assert(!encode(l,c,7,300,Field::EscLimit,20,cmd));
+    uint8_t err[]={1,0x97,2,0,0};
+    assert(escResponse(err,5,200)==Result::Idle);
+    auto check=zyd_candidate::checksum(err,3);err[3]=check;err[4]=check>>8;
+    assert(escResponse(err,5,200)==Result::EscException);
 }

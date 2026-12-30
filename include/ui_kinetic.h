@@ -14,3 +14,5 @@ void ui_set_networks(const UiBleSnapshot& ble,const UiWifiSnapshot& wifi);
 bool ui_take_net_action(UiNetAction& action);
 
 void ui_set_nfc(const UiNfcSnapshot& nfc);
+
+bool ui_radio_menu_active();

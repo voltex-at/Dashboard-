@@ -17,7 +17,7 @@ uint32_t due=0,deadline=0;
 bool armed=false,tagPresent=false;
 uint32_t armUntil=0,absentSince=0;
 uint8_t lastTag[32]{},salt[32]{},keys[4][32]{};
-uint8_t count=0;
+uint8_t count=0,result=0,revision=0;
 Preferences storage;
 bool storageOK=false;
 void event(const char* line){Serial.println(line);capture_record(line);}
@@ -50,13 +50,13 @@ void observed(const uint8_t* uid,size_t n){
   int found=-1;for(int i=0;i<count;++i)if(match(keys[i],digest))found=i;
   if(armed){
     armed=false;
-    if(found>=0){event("NFC tag already enrolled; UID not logged");return;}
-    if(count==4){event("NFC enrollment list full");return;}
+    if(found>=0){result=2;event("NFC tag already enrolled; UID not logged");return;}
+    if(count==4){result=3;event("NFC enrollment list full");return;}
     memcpy(keys[count],digest,32);
-    if(storage.putBytes("tags",keys,(count+1)*32)==(count+1)*32){++count;event("NFC test tag enrolled locally");}
-    else {memset(keys[count],0,32);event("NFC enrollment storage failed");}
-  }else if(found>=0)event("NFC enrolled tag recognized; local test only; scooter lock unchanged");
-  else event("NFC unrecognized tag; no action; UID not logged");
+    if(storage.putBytes("tags",keys,(count+1)*32)==(count+1)*32){result=1;++revision;++count;event("NFC test tag enrolled locally");}
+    else {result=4;memset(keys[count],0,32);event("NFC enrollment storage failed");}
+  }else if(found>=0){result=8;event("NFC enrolled tag recognized; local test only; scooter lock unchanged");}
+  else {result=9;event("NFC unrecognized tag; no action; UID not logged");}
 }
 void noTag(){
   if(!tagPresent)return;
@@ -102,24 +102,24 @@ bool nfc_command(const String& c){
   if(c=="nfc on"){
     if(stage.load()!=Stage::Disabled&&stage.load()!=Stage::Fault){Serial.println("NFC already enabled");return true;}
     if(!initStore()){fail("NFC local storage unavailable");return true;}
-    stage.store(Stage::Probe);phase=Phase::Send;due=millis();event("NFC PN532 I2C probe started");return true;
+    result=0;stage.store(Stage::Probe);phase=Phase::Send;due=millis();event("NFC PN532 I2C probe started");return true;
   }
   if(c=="nfc off"){stage.store(Stage::Disabled);armed=false;tagPresent=false;event("NFC disabled");return true;}
   if(c=="nfc enroll"){
     if(stage.load()!=Stage::Poll){Serial.println("NFC enable reader first");return true;}
-    if(tagPresent){Serial.println("Remove card first, then retry enrollment");return true;}
-    armed=true;armUntil=millis()+30000;Serial.println("NFC enrollment armed for 30 seconds; present a test tag");return true;
+    if(tagPresent){result=6;Serial.println("Remove card first, then retry enrollment");return true;}
+    result=0;armed=true;armUntil=millis()+30000;Serial.println("NFC enrollment armed for 30 seconds; present a test tag");return true;
   }
   if(c=="nfc status"){Serial.printf("NFC %s enrolled=%u arm=%d; no scooter lock writes\n",nfc_status(),count,armed);return true;}
   if(c=="nfc clear CONFIRM"){
     if(!initStore()||(!storage.remove("tags")&&storage.getBytesLength("tags")!=0)){Serial.println("NFC clear failed");return true;}
-    count=0;memset(keys,0,sizeof(keys));armed=false;event("NFC local enrollment cleared");return true;
+    result=0;++revision;count=0;memset(keys,0,sizeof(keys));armed=false;event("NFC local enrollment cleared");return true;
   }
   Serial.println("nfc on | nfc off | nfc enroll | nfc status | nfc clear CONFIRM");return true;
 }
 void nfc_tick(){
   const auto s=stage.load();if(s==Stage::Disabled||s==Stage::Fault)return;
-  if(armed&&timeReached(armUntil)){armed=false;Serial.println("NFC enrollment expired");}
+  if(armed&&timeReached(armUntil)){armed=false;result=5;Serial.println("NFC enrollment expired");}
   if(!timeReached(due))return;
   size_t n;const uint8_t* cmd=command(s,n);
   if(phase==Phase::Send){
@@ -147,5 +147,16 @@ void nfc_tick(){
 
 UiNfcSnapshot nfc_ui_snapshot(){
   const auto s=stage.load();
-  return {uint8_t(s==Stage::Disabled?0:s==Stage::Poll?2:s==Stage::Fault?3:1),count,armed};
+  return {uint8_t(s==Stage::Disabled?0:s==Stage::Poll?2:s==Stage::Fault?3:1),count,armed,result,revision};
+}
+
+void nfc_cancel(){armed=false;result=0;}
+void nfc_remove(uint8_t index,uint8_t expectedRevision){
+  if(armed||!storageOK||index>=count||expectedRevision!=revision||stage.load()!=Stage::Poll){result=4;return;}
+  uint8_t updated[4][32]={};
+  for(unsigned i=0,k=0;i<count;++i)if(i!=index)memcpy(updated[k++],keys[i],32);
+  size_t bytes=(count-1)*32;
+  bool ok=bytes?storage.putBytes("tags",updated,bytes)==bytes:storage.remove("tags");
+  if(!ok){result=4;return;}
+  memcpy(keys,updated,sizeof(keys));--count;++revision;result=7;
 }

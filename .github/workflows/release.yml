@@ -71,8 +71,12 @@ jobs:
       - run: g++ -std=c++11 -Wall -Wextra -Werror -Iinclude test/air6_f1f2_test.cpp -o /tmp/air6_f1f2_test && /tmp/air6_f1f2_test
       - run: g++ -std=c++11 -Wall -Wextra -Werror -Iinclude test/air6_rx_test.cpp -o /tmp/air6_rx_test && /tmp/air6_rx_test
       - run: g++ -std=c++11 -Wall -Wextra -Werror -Iinclude test/indicator_blink_test.cpp -o /tmp/indicator_blink_test && /tmp/indicator_blink_test
+      - run: g++ -std=c++11 -Wall -Wextra -Werror -Iinclude test/air6_settings_test.cpp -o /tmp/settings && /tmp/settings
+      - run: g++ -std=c++11 -Wall -Wextra -Werror -Iinclude test/eco_controls_test.cpp -o /tmp/eco && /tmp/eco
+      - run: python test/ble_worker_test.py
       - run: pio run -e waveshare_s3_lcd35_v2
       - run: python scripts/verify_memory_layout.py
+      - run: python scripts/verify_ota_target.py --network
       - run: bash scripts/render_ui_host.sh dist/ui
       - name: Sign release manifest
         env:

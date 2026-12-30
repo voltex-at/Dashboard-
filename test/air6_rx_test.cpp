@@ -11,6 +11,22 @@ Packet frame(uint8_t flags,uint8_t type=0xA0){
   d[23]=uint8_t(crc);d[24]=uint8_t(crc>>8);return d;
 }
 int main(){
+  auto left=frame(0x41),right=frame(0x81);
+  Stream stream;int count=0;
+  auto receive=[&](const uint8_t* p){
+    Sample point{};assert(parse(p,kFrameBytes,point,8,900));
+    auto v=snapshot(point,true,8,900);
+    assert(v.left==(count%2==0)&&v.right==(count%2==1));++count;
+  };
+  stream.feed(left.data(),20,6,0,receive);stream.feed(left.data()+20,5,7,10,receive);
+  stream.feed(left.data(),20,7,20,receive);stream.feed(left.data()+20,5,7,700,receive);
+  assert(!count);
+  uint8_t pair[50];std::memcpy(pair,left.data(),25);std::memcpy(pair+25,right.data(),25);
+  auto broken=left;broken[9]^=1;stream.feed(broken.data(),25,8,800,receive);
+  for(unsigned split=0;split<=50;++split){
+    stream.feed(pair,split,8,850,receive);stream.feed(pair+split,50-split,8,900,receive);
+    assert(count==int((split+1)*2));
+  }
   Sample s{};
   assert(!snapshot(s,true,1,100).valid_mask);
   for(unsigned mode=0;mode<3;++mode)for(unsigned bits=0;bits<16;++bits){
