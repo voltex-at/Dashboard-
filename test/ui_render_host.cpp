@@ -275,11 +275,11 @@ int main(int argc,char**argv){
     assert(ui_take_net_action(a)&&a.kind==UiNetKind::BleConnect&&a.address_type==1&&strcmp(a.address,"02:01:02:03:04:05")==0);
     b.connected=true;b.saved=true;b.monitor_state=3;ui_set_networks(b,w);t.valid_mask=0;t.extended_live=false;ui_update(t);shot("ble-linked");click(d,370,92);assert(ui_take_net_action(a)&&a.kind==UiNetKind::BleMonitorRetry);click(d,110,282);assert(ui_take_net_action(a)&&a.kind==UiNetKind::BleSignals);
     b.live=b.config=true;b.signal_trace=SignalTrace::BeforeF1;ui_set_networks(b,w);shot("ble-a0-before");
-    assert(has_label(lv_screen_active(),"A0 only before F1"));
+    assert(has_label(lv_screen_active(),"Signals resume in cockpit"));
     b.signal_trace=SignalTrace::Silent;ui_set_networks(b,w);shot("ble-silent");
     assert(has_label(lv_screen_active(),"No FFF2 packets"));
     b.live=b.config=false;
-    b.signals_only=b.basic=true;ui_set_networks(b,w);shot("ble-026");
+    b.signals_only=b.basic=true;ui_set_networks(b,w);shot("ble-auto");assert(has_label(lv_screen_active(),"Test LIVE")&&has_label(lv_screen_active(),"AUTO"));
     click(d,110,282);assert(ui_take_net_action(a)&&a.kind==UiNetKind::BleSignals);
     b.signals_only=b.basic=false;ui_set_networks(b,w);frame(d);
     click(d,350,285);assert(ui_take_net_action(a)&&a.kind==UiNetKind::BleDisconnect);
