@@ -58,7 +58,8 @@ air6_channels::Recovery recovery;
 std::atomic<bool> signals_only{false};
 bool starting_extended=false;
 uint32_t basic_started=0;
-std::atomic<uint32_t> framesA0{0},framesA1{0};
+std::atomic<uint32_t> framesA0{0},framesA1{0},rawFFF2{0};
+std::atomic<bool> gotF1{false},a0AfterF1{false};
 std::atomic<unsigned> outstanding{0};
 std::atomic<UiRadioPhase> ui_phase{UiRadioPhase::Idle};
 std::atomic<uint32_t> dropped{0};
@@ -115,7 +116,7 @@ void logPayload(const char* kind, const char* service, const char* uuid, const u
 class ClientCallbacks final : public BLEClientCallbacks {
     void onConnect(BLEClient*) override {
         candidate_enabled.store(false);
-        framesA0.store(0);framesA1.store(0);
+        framesA0.store(0);framesA1.store(0);rawFFF2.store(0);gotF1.store(false);a0AfterF1.store(false);
         ++candidate_generation;
         ++link_generation;
         link_up.store(true);
@@ -135,6 +136,7 @@ void printCandidate(const zyd_candidate::Frame& f, void* context) {
     const uint32_t generation=*static_cast<uint32_t*>(context);
     if(!link_up.load()||generation!=link_generation.load())return;
     air6_f1f2::Sample sample{};
+    gotF1.store(true);
     sample.frame=f;sample.generation=generation;sample.stamp=millis();sample.valid=true;
     static air6_f1f2::History history; // BLE callback thread only
     history.observe(sample);
@@ -167,6 +169,7 @@ void onNotify(BLERemoteCharacteristic* characteristic, uint8_t* data,
     const bool extended=svc=="0000f1f0-0000-1000-8000-00805f9b34fb"&&uuid=="0000f1f2-0000-1000-8000-00805f9b34fb";
     if(!legacy&&!extended)return;
     if(air6_snapshot&&air6_battery_snapshot&&link_up.load()&&generation==link_generation.load()){
+        if(legacy)++rawFFF2;
         // Independent buffers per characteristic. Accept only complete A0/A1
         // datagrams with their own header, length and CRC, even on a shared stream.
         static air6_rx::Stream streams[2];
@@ -176,7 +179,7 @@ void onNotify(BLERemoteCharacteristic* characteristic, uint8_t* data,
             if(!link_up.load()||generation!=link_generation.load())return;
             air6_rx::Sample sample{};
             air6_rx::BatterySample battery{};
-            if(air6_rx::parse(frame,25,sample,generation,stamp)){++framesA0;xQueueOverwrite(air6_snapshot,&sample);}
+            if(air6_rx::parse(frame,25,sample,generation,stamp)){++framesA0;if(gotF1.load())a0AfterF1.store(true);xQueueOverwrite(air6_snapshot,&sample);}
             else if(air6_rx::parse_battery(frame,25,battery,generation,stamp)){++framesA1;xQueueOverwrite(air6_battery_snapshot,&battery);}
         });
     }
@@ -656,7 +659,7 @@ void runWorker(void*) {
             break;
         case Operation::Status:
             logHeap("BLE_status");
-            logf("BLE streams A0=%lu A1=%lu passive=%d",(unsigned long)framesA0.load(),(unsigned long)framesA1.load(),int(signals_only.load()));
+            logf("BLE streams A0=%lu A1=%lu passive=%d FFF2=%lu F1=%d A0afterF1=%d",(unsigned long)framesA0.load(),(unsigned long)framesA1.load(),int(signals_only.load()),(unsigned long)rawFFF2.load(),int(gotF1.load()),int(a0AfterF1.load()));
             { auto live=pure_ble_telemetry();
               logf("BLE AIR6 valid_mask=0x%04X mode=%d left=%d right=%d light=%d (values only valid with corresponding mask bits)",unsigned(live.valid_mask),live.mode,live.left,live.right,live.headlight);
               int16_t raw=0;if(pure_ble_motion_raw(raw))logf("BLE AIR6 motion_raw=%d (uncalibrated) speed_test=%d",int(raw),(live.valid_mask&T_SPEED)?int(live.speed_kmh):-1); }
@@ -835,6 +838,14 @@ UiBleSnapshot pure_ble_ui_snapshot(){
     out.restoring=restoring.load();out.signals_only=signals_only.load();
     const auto stamp=millis();
     out.basic=air6_rx::fresh(a,out.connected,g,stamp);
+    // Publish only state changes. Raw counters would rebuild the LVGL page
+    // on every notification, breaking touches in progress.
+    if(out.connected){
+        if(out.basic)out.signal_trace=SignalTrace::Current;
+        else if(framesA0.load())out.signal_trace=gotF1.load()&&!a0AfterF1.load()?SignalTrace::BeforeF1:SignalTrace::Expired;
+        else if(framesA1.load())out.signal_trace=SignalTrace::A1Only;
+        else if(rawFFF2.load())out.signal_trace=SignalTrace::Packets;
+    }
     out.live=out.connected&&candidate_enabled.load()&&air6_f1f2::fresh(l,g,stamp);
     out.config=out.connected&&candidate_enabled.load()&&air6_f1f2::fresh(c,g,stamp);
     out.lamp_hint=out.live?l.lamp_hint:0;

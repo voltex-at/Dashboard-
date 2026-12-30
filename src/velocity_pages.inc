@@ -41,7 +41,17 @@ void bluetooth(){
     if(b.connected){
         card_bg(8,63,464,61);
         label(net,22,71,266,&dash_v16,lime,phase_text(b.phase,true));
-        label(net,22,96,274,F12,TEXT,monitor_text());
+        const char* status=monitor_text();
+        if(!b.basic&&(b.live||b.signals_only||b.config)){
+            switch(b.signal_trace){
+              case SignalTrace::BeforeF1:status=tr("A0 only before F1","A0 nur vor F1","A0 tylko przed F1");break;
+              case SignalTrace::Expired:status=tr("A0 stream stopped","A0 unterbrochen","Przerwano odbiór A0");break;
+              case SignalTrace::A1Only:status=tr("A1 seen, no A0","A1 da, kein A0","Odebrano A1, bez A0");break;
+              case SignalTrace::Packets:status=tr("FFF2 data, no valid A0","FFF2 ohne gültiges A0","FFF2 bez poprawnej A0");break;
+              default:status=tr("No FFF2 packets","Keine FFF2-Pakete","Brak pakietów FFF2");break;
+            }
+        }
+        label(net,22,96,262,F12,TEXT,status);
         radio(290,70,173,46,b.restoring?tr("Retrying","Verbinde","Ponawianie"):tr("Retry LIVE","LIVE erneut","Ponów LIVE"),UiNetKind::BleMonitorRetry,!b.basic||!b.live||!b.config,!busy&&b.setting_result!=1);
         bool valid[]={b.basic,b.live,b.config};
         const char* names[]={tr("FFF2 · Signals","FFF2 · Blinker","FFF2 · Migacze"),"F1F2 · LIVE","F1F2 · Config"};
@@ -50,9 +60,6 @@ void bluetooth(){
             label(net,x+5,141,142,F12,MUTED,names[i],LV_TEXT_ALIGN_CENTER);
             label(net,x+5,163,142,&dash_v16,valid[i]?lime:orange,valid[i]?"OK":tr("No data","Fehlt","Brak"),LV_TEXT_ALIGN_CENTER);
         }
-        label(net,14,214,452,F12,MUTED,b.signals_only?
-          tr("Basic only · reconnect for extended LIVE","Basis · neu verbinden für erweitertes LIVE","Tylko migacze i dane podstawowe · wróć do LIVE"):
-          tr("0.2.6 reconnects with basic data only","0.2.6 verbindet nur mit Basisdaten","0.2.6 łączy ponownie tylko z danymi podstawowymi"));
         radio(8,253,244,56,b.signals_only?tr("Restore LIVE","LIVE aktivieren","Przywróć LIVE"):tr("Signals · 0.2.6","Blinker · 0.2.6","Migacze · 0.2.6"),UiNetKind::BleSignals,b.signals_only,!busy&&b.setting_result!=1);
         radio(260,253,212,56,tr("Disconnect","Trennen","Rozłącz"),UiNetKind::BleDisconnect,false,!busy);
     }else if(!busy&&b.count&&b.phase==UiRadioPhase::Ready&&!b.lost){
