@@ -19,6 +19,9 @@ inline void apply(const Sample& s,Telemetry& t,uint32_t generation,uint32_t now)
     if(!t.connected||!fresh(s,generation,now)||s.frame.type!=zyd_candidate::Frame::Type::Live)return;
     const auto& f=s.frame;
     t.extended_live=true;
+    t.boot_flag=(f.control_word&0x0020)!=0;
+    t.lock_flag=(f.control_word&0x0800)!=0;
+    t.ambient_flag=(f.control_word&0x8000)!=0;
     TelemetryStore values;
     values.set_connected(true);
     values.update(T_BATTERY,f.charge_percent,now);
@@ -51,5 +54,18 @@ inline void apply(const Sample& s,Telemetry& t,uint32_t generation,uint32_t now)
     if(v.valid_mask&T_BATTERY)t.battery_provisional=false;
     if(v.valid_mask&T_VOLTAGE)t.voltage_provisional=false;
     t.motion_detected=t.motion_detected||f.speed_word_a!=0||f.speed_word_b!=0;
+}
+inline void apply_config(const Sample& c,const Sample& l,Telemetry& t,uint32_t generation,uint32_t now){
+    if(!t.connected||!fresh(c,generation,now)||c.frame.type!=zyd_candidate::Frame::Type::Configuration)return;
+    t.configuration_valid=true;t.config_flags=c.frame.config_flags;
+    t.config_limits[0]=c.frame.cruise_limit;
+    for(unsigned i=0;i<3;i++)t.config_limits[i+1]=c.frame.mode_limits[i];
+    // App uses max of the two speed words divided by 1000, or by 10 when
+    // AB01 bit 12 is set. No moving F1 sample yet: mark fallback provisional.
+    if(!(t.valid_mask&T_SPEED)&&fresh(l,generation,now)&&l.frame.type==zyd_candidate::Frame::Type::Live){
+        const auto raw=l.frame.speed_word_a>l.frame.speed_word_b?l.frame.speed_word_a:l.frame.speed_word_b;
+        const float speed=raw/((c.frame.config_flags&0x1000)?10.0f:1000.0f);
+        if(speed<=150){t.valid_mask|=T_SPEED;t.speed_kmh=speed;t.speed_provisional=true;}
+    }
 }
 } // namespace air6_f1f2

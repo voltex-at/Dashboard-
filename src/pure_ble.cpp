@@ -465,7 +465,7 @@ void startMonitor(){
     logf("BLE F1 monitor started (normal telemetry heartbeat)");
 }
 bool readMonitor(air6_f1f2::Sample& l,air6_f1f2::Sample& c){
-    const auto g=link_generation.load(),now=millis();
+    const uint32_t g=link_generation.load(),now=millis();
     return connected()&&candidate_enabled.load()&&f1_live&&f1_config&&
         xQueuePeek(f1_live,&l,0)==pdTRUE&&xQueuePeek(f1_config,&c,0)==pdTRUE&&
         air6_f1f2::fresh(l,g,now)&&air6_f1f2::fresh(c,g,now);
@@ -483,7 +483,8 @@ void monitorTick(){
     uint32_t now=millis();
     air6_f1f2::Sample l{},c{};
     const bool full=readMonitor(l,c);
-    if(full)monitor_state.store(2);
+    const bool live_fresh=air6_f1f2::fresh(l,monitor_generation,now);
+    if(live_fresh)monitor_state.store(2);
     else if(monitor_state.load()==2){monitor_started=now;monitor_state.store(1);}
     if(setting_pending){
         if(full&&air6_settings::confirmed(setting_command,l,c,monitor_generation,setting_sent,now,setting_field)){
@@ -492,12 +493,12 @@ void monitorTick(){
             setting_pending=false;setting_result.store(uint8_t(air6_settings::Result::Timeout));logf("BLE setting not confirmed; no retry");
         }
     }
-    if(!full&&uint32_t(now-monitor_started)>8000){
+    if(!live_fresh&&uint32_t(now-monitor_started)>8000){
         monitor_state.store(3);return;
     }
     // Normal monitor startup sequence used by the app: exit transfer mode,
     // then heartbeat. Only after a stationary FFF2 frame; never during OTA.
-    if(!full&&!monitor_retried&&uint32_t(now-monitor_started)>2500&&stationaryBasic()){
+    if(!live_fresh&&!monitor_retried&&uint32_t(now-monitor_started)>2500&&stationaryBasic()){
         monitor_retried=true;
         uint8_t stop[]={0xA5,0xFF,0,0,0,0,0,0x5A};
         for(unsigned i=0;i<5&&connected();i++){if(!stationaryBasic())break;monitorWrite(stop,sizeof(stop));vTaskDelay(pdMS_TO_TICKS(50));}
@@ -730,7 +731,7 @@ UiBleSnapshot pure_ble_ui_snapshot(){
     UiBleSnapshot out{};if(scan_snapshot)xQueuePeek(scan_snapshot,&out,0);
     out.connected=link_up.load();out.phase=ui_phase.load();
     out.monitor_state=monitor_state.load();out.setting_result=setting_result.load();
-    air6_f1f2::Sample l{},c{};const auto g=link_generation.load(),now=millis();air6_rx::Sample a{};
+    air6_f1f2::Sample l{},c{};const uint32_t g=link_generation.load(),now=millis();air6_rx::Sample a{};
     // UI thread uses queues/atomics only, never touches client or TX objects.
     air6_settings::Command dummy{};
     out.control_ready=out.connected&&candidate_enabled.load()&&out.monitor_state==2&&out.setting_result!=1&&
@@ -767,8 +768,12 @@ Telemetry pure_ble_telemetry(){
     auto t=air6_rx::snapshot(sample,connected,generation,now);
     air6_rx::apply_battery(battery,t,generation,now);
     air6_f1f2::Sample extended{};
-    if(candidate_enabled.load()&&f1_live&&xQueuePeek(f1_live,&extended,0)==pdTRUE)
+    if(candidate_enabled.load()&&f1_live&&xQueuePeek(f1_live,&extended,0)==pdTRUE){
         air6_f1f2::apply(extended,t,generation,now);
+        air6_f1f2::Sample config{};
+        if(f1_config&&xQueuePeek(f1_config,&config,0)==pdTRUE)
+            air6_f1f2::apply_config(config,extended,t,generation,now);
+    }
     if(!link_up.load()||generation!=link_generation.load())return Telemetry{};
     return t;
 }

@@ -115,6 +115,8 @@ int main(int argc,char**argv){
     t.speed_kmh=0;t.motion_detected=false;t.extended_live=true;t.speed_provisional=true;t.battery_pct=79;t.voltage_v=51.1f;t.current_a=0.1f;t.power_w=5.11f;t.temp_c=15;t.motor_temp_c=14;t.trip_km=0;t.odo_km=12.7f;t.mode=1;t.cruise_enabled=false;t.headlight=false;
     ui_update(t);b.connected=true;b.monitor_state=2;b.control_ready=true;ui_set_networks(b,w);frame(d);
     click(d,324,18);save(out+"/vehicle-live.ppm");
+    t.configuration_valid=true;t.config_limits[0]=3;t.config_limits[1]=6;t.config_limits[2]=15;t.config_limits[3]=25;ui_update(t);
+    click(d,420,97);save(out+"/vehicle-parameters.ppm");assert(has_label(lv_screen_active(),"25"));click(d,230,295);
     click(d,386,176);save(out+"/vehicle-confirm.ppm");click(d,340,286);
     assert(ui_take_net_action(a)&&a.kind==UiNetKind::VehicleSetting&&a.setting_field==1&&a.setting_value==1);
     b.setting_result=2;b.control_ready=true;ui_set_networks(b,w);t.cruise_enabled=true;ui_update(t);frame(d);
