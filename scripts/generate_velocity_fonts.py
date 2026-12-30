@@ -6,7 +6,7 @@ root=Path(__file__).resolve().parents[1]
 fontdir=Path(sys.argv[1]) if len(sys.argv)>1 else Path('/usr/share/fonts/truetype/artifacts/inter')
 codes=sorted(set(range(32,127))|set(map(ord,'°·ÄÖÜßäöüĄąĆćĘęŁłŃńÓóŚśŹźŻż–—')))
 for name,size,weight in [('dash_v16',16,'700Bold_Italic'),('dash_v22',22,'700Bold_Italic'),('dash_v32',32,'700Bold_Italic'),('dash_v96',96,'700Bold_Italic')]:
-    if size>=32: codes=sorted(set(map(ord,' %.-0123456789WAkm/h°CV')))
+    if size>=32: codes=sorted(set(map(ord,' %.-0123456789WAkmi/h°CV')))
     if size==96: codes=sorted(set(map(ord,'-0123456789')))
     f=ImageFont.truetype(str(fontdir/('Inter_'+weight+'.ttf')),size)
     ascent,descent=f.getmetrics()

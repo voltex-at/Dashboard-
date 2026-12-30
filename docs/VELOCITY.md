@@ -20,3 +20,13 @@ Audyt 0.3.3 z dev/0.3.3 (2be34c8). Lokalna gałąź master miała podstawę 0.3.
 |USB|ble scan, target, connect, gatt, read, readall, subscribe, decode, clear, disconnect, status|worker i logi|konsola|przegląd kodu|
 |USB|wifi set / forget / status, ota check / install / reboot / status, nfc on / off / enroll / status / clear|jak wcześniej|konsola|przegląd kodu|
 |Web, AP, dźwięk, regulacja jasności|brak w kompilacji bazowej|gateway.cpp wyłączony, BL cyfrowy|bez atrap|platformio.ini i kod|
+
+## Zmiany i ograniczenia
+
+- Świeże urządzenie używa Velocity. Zachowany wpis ui_config wybiera dotychczasowy motyw. Nowa wartość 3 wykorzystuje wolny kod motywu, język nadal w bitach 2–3. Bez kasowania NVS. USB theme velocity lub koło zębate → Ekran → Velocity → Zastosuj.
+- Kafelek Pojazd zastępuje przykładowy System. Język jest w Ekranie, jednostki w Pojeździe. Nie ma ustawień dźwięku ani ściemniania w bazie. Jeden powrót w lewym górnym rogu. Zegar po synchronizacji NTP. Przycisk działania ma zwykle min. 44 px, pojedyncze znaki klawiatury Wi-Fi są mniejsze.
+- BLE zapamiętuje ostatni wybór z listy po połączeniu (adres i typ, oddzielny klucz ble_peer). Automatyczne ponowienie domyślnie wyłączone. Po włączeniu skan po utracie łącza / uruchomieniu, tylko zgodny adres i typ. Ręczne rozłączenie i ręczny skan wstrzymują automat. Zmiana adresu wymaga ponownego wyboru. Nie jest to uwierzytelnianie. Bez ponawiania zapisów sterownika.
+- Wi-Fi pozostaje sesyjne. Błąd połączenia nie rozróżnia hasła i zaniku sieci. Lista przewijana stronami, długie nazwy przesuwają się poziomo. Diagnostyka OTA z backendu pozostaje po angielsku. Nie zmieniono zaufania ani partycji.
+- PN532 pokazuje wpisy według pozycji w lokalnej tablicy skrótów. Po usunięciu numeracja się przesuwa. Dodano anulowanie, obsługę wyniku i usuwanie z potwierdzeniem. Karta nie uruchamia blokady BLE.
+- Dane podglądu to testy hosta. DEMO wyłącznie na żądanie. Po przekroczeniu czasu ważności pomiary znikają. Gwiazdka oznacza pomiar wstępny, moc jest obliczana, skala 0–50 km/h rozszerza się wraz z odczytem. Skala mocy 1200 W. Wartości limitów 1–255 wynikają z edytora wersji 0.3.3, bez potwierdzenia ich obsługi fizycznej. Zachowano warunki zapisu oraz weryfikację odpowiedzi. Stan CC oznacza włączenie funkcji.
+- Porównanie graficzne jest oceną wizualną. Własne cyfry i Inter, linie i fasety LVGL zamiast tekstur ImageGen. Sekcja LIVE zawiera też prędkość i CC, wybór sieci po rozłączeniu, OTA w osobnym widoku. BLE pokazuje pojedynczy wynik na stronę. Brak pomiaru czasu reakcji, FPS i testu fizycznego Waveshare, NVS, PN532, Wi-Fi, OTA i sterownika.

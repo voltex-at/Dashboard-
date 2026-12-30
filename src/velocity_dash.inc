@@ -9,8 +9,8 @@ void cockpit(lv_event_t* e){
         auto m=[side](int x,int y)->P{return {side?479-x:x,y};};
         P wing[]={m(0,61),m(52,61),m(140,167),m(102,253),m(19,253),m(0,232)};
         polygon(p,wing,0x202c37);stroke(p,wing,0x526576);
-        P inner[]={m(0,69),m(49,69),m(133,167),m(99,246),m(25,246),m(0,223)};
-        polygon(p,inner,0x0c1117);stroke(p,inner,0x080a0c,2);
+        P inner[]={m(-1,69),m(49,69),m(133,167),m(99,246),m(25,246),m(-1,223)};
+        polygon(p,inner,0x0c1117);for(int j=2;j<5;j++)line(p,inner[0],inner[j],0x0c1117,2);stroke(p,inner,0x080a0c,2);
         line(p,m(62,70),m(126,148),orange,2);
         P detail[]={m(9,133),m(15,127),m(80,127),m(91,138)};stroke(p,detail,orange,1,false);
         P leg[]={m(16,215),m(92,215),m(101,224)};stroke(p,leg,cyan,1,false);
@@ -21,7 +21,7 @@ void cockpit(lv_event_t* e){
         slash(p,x+11,87,13,orange,4);
     }
     P ledge[]={{129,245},{158,205},{321,205},{350,245},{340,258},{139,258}};
-    polygon(p,ledge,0x111921);stroke(p,ledge,0x394751);line(p,{132,245},{155,215},orange,2);line(p,{348,245},{325,215},orange,2);
+    polygon(p,ledge,0x111921);for(int j=2;j<5;j++)line(p,ledge[0],ledge[j],0x111921,2);stroke(p,ledge,0x394751);line(p,{132,245},{155,215},orange,2);line(p,{348,245},{325,215},orange,2);
     P sill[]={{0,273},{9,265},{470,265},{479,273}};stroke(p,sill,orange,2,false);
     bevel(p,2,269,476,50,12,0x495766,2);
     for(int i=0;i<4;i++){slash(p,19+119*i,277,8,orange);if(i)line(p,{120*i,277},{120*i,312},silver);}
@@ -33,7 +33,7 @@ void velocity_gauge(lv_event_t* e){
         for(int i=0;i<25;i++){
             int x=7+i*9;int z=x+8;
             P cell[]={{x,y(x)},{z,y(z)},{z-4,y(z)+11},{x-4,y(x)+11}};
-            polygon(p,cell,i<g.count?orange:0x26323b);
+            polygon(p,cell,i<g.count?orange:0x26323b);line(p,cell[0],cell[2],i<g.count?orange:0x26323b,2);
             line(p,{x,y(x)},{z,y(z)},i<g.count?0xffba57:0x455362);
             line(p,{x,y(x)-2},{x,y(x)-(i%5==0?9:5)},TEXT);
         }
@@ -64,12 +64,12 @@ void velocity_init(){
     u.battery_label=mid(2,106,89,F12,tr("BATTERY","AKKU","AKK."),MUTED);
     mid(392,106,86,F12,tr("POWER","LEISTUNG","MOC"),MUTED);
     u.battery=mid(2,135,114,&dash_v32,"--%");
-    u.power=mid(359,135,114,&dash_v32,"-- W");
+    u.power=mid(357,135,115,&dash_v32,"-- W");
     vg(batteryGauge,0,8,182);vg(motorGauge,1,365,182);
     u.volts=mid(4,218,96,&dash_v16,"-- V");u.amps=mid(380,218,96,&dash_v16,"-- A");
     mid(157,207,166,F12,tr("EST. RANGE","REICHWEITE ~","ZASIĘG ~"),MUTED);
     u.range=mid(149,219,182,&dash_v32,"-- km");
-    u.clock=mid(198,190,84,F12,"");lv_obj_add_flag(u.clock,LV_OBJ_FLAG_HIDDEN);
+    u.clock=mid(353,46,53,F12,"");
     auto* demo=mid(72,46,53,F12,"DEMO",cyan);if(!demo_enabled)lv_obj_add_flag(demo,LV_OBJ_FLAG_HIDDEN);
     const char* names[]={tr("TRIP","TOUR","TRASA"),tr("ODO","GESAMT","PRZEBIEG"),tr("AVG","SCHNITT","ŚREDNIA"),tr("CTRL","REGLER","STER.")};
     lv_obj_t** vals[]={&u.trip,&u.odo,&u.avg,&u.temp};

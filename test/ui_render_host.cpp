@@ -16,12 +16,16 @@ extern "C" void* dashboard_lvgl_pool_alloc(size_t bytes){assert(bytes==sizeof(te
 LV_FONT_DECLARE(dash_text_12);
 LV_FONT_DECLARE(dash_text_16);
 LV_FONT_DECLARE(dash_speed_84);
+LV_FONT_DECLARE(dash_v16);
+LV_FONT_DECLARE(dash_v22);
 static uint16_t screen[480*320], buffer[480*24];
 static uint32_t tick=0;
 static lv_point_t pointer{};
 static bool pressed=false;
 static uint32_t get_tick(){return tick;}
+static uint64_t flushed=0;
 static void flush(lv_display_t*d,const lv_area_t*a,uint8_t*p){
+    flushed+=(a->x2-a->x1+1)*(a->y2-a->y1+1);
     assert(a->x1>=0&&a->x2<480&&a->y1>=0&&a->y2<320);
     for(int y=a->y1;y<=a->y2;y++)
       memcpy(screen+y*480+a->x1,p+(y-a->y1)*(a->x2-a->x1+1)*2,(a->x2-a->x1+1)*2);
@@ -97,6 +101,7 @@ int main(int argc,char**argv){
     for(int i=0;i<4;i++)for(int j=0;j<3;j++){ui_set_preferences(ui_preferences_decode(i,j));frame(d);save(out+"/"+names[i]+"-"+langs[j]+".ppm");if(i==3){menu();shot(std::string("hub-")+langs[j]);click(d,345,180);shot(std::string("settings-")+langs[j]);back();click(d,340,270);shot(std::string("vehicle-demo-")+langs[j]);back();back();}}
     for(uint32_t c:{0x104u,0x105u,0x106u,0x107u,0x118u,0x119u,0x141u,0x142u,0x143u,0x144u,0x15au,0x15bu,0x179u,0x17au,0x17bu,0x17cu,0xc4u,0xd6u,0xdcu,0xdfu,0xe4u,0xf6u,0xfcu,0xd3u,0xf3u}){
       lv_font_glyph_dsc_t glyph;
+      assert(lv_font_get_glyph_dsc(&dash_v16,&glyph,c,0));assert(lv_font_get_glyph_dsc(&dash_v22,&glyph,c,0));
       assert(lv_font_get_glyph_dsc(&dash_text_12,&glyph,c,0));
       assert(lv_font_get_glyph_dsc(&dash_text_16,&glyph,c,0));
     }
@@ -132,11 +137,19 @@ int main(int argc,char**argv){
     assert(ui_take_net_action(a)&&a.kind==UiNetKind::VehicleSetting&&a.setting_field==1&&a.setting_value==1);
     b.setting_result=2;b.control_ready=true;ui_set_networks(b,w);t.cruise_enabled=true;ui_update(t);frame(d);
     assert(has_label(lv_screen_active(),"Change confirmed by scooter"));
+    // Each actuator dispatches its own field and requires confirmation.
+    for(int field:{0,2,3}){
+      int x=field==0?185:field==2?406:212;
+      int y=field==0?145:field==2?218:282;
+      click(d,x,y);assert(!ui_take_net_action(a));click(d,335,289);
+      assert(ui_take_net_action(a)&&a.kind==UiNetKind::VehicleSetting&&a.setting_field==field&&a.setting_value==(field==2?2:1));
+      ui_set_networks(b,w);frame(d);
+    }
     back();click(d,125,265);ui_update(t);frame(d);save(out+"/details-live.ppm");
     assert(has_label(lv_screen_active(),"51.1 V")&&has_label(lv_screen_active(),"12.7 km")&&has_label(lv_screen_active(),"14 °C"));
     t.imperial=true;t.odo_km=7.8f;ui_update(t);frame(d);assert(has_label(lv_screen_active(),"7.8 mi"));save(out+"/details-imperial.ppm");
     t.imperial=false;t.odo_km=12.7f;ui_update(t);frame(d);
-    back();click(d,104,181);shot("nfc-off");ui_set_nfc({3,0,false});shot("nfc-error");ui_set_nfc({2,2,false});shot("nfc-ready");
+    back();click(d,104,181);shot("nfc-off");click(d,400,88);assert(ui_take_net_action(a)&&a.kind==UiNetKind::NfcOn);ui_set_nfc({3,0,false});shot("nfc-error");ui_set_nfc({2,2,false});shot("nfc-ready");
     click(d,110,282);assert(ui_take_net_action(a)&&a.kind==UiNetKind::NfcEnroll);ui_set_nfc({2,2,true});shot("nfc-enroll");
     click(d,110,282);assert(ui_take_net_action(a)&&a.kind==UiNetKind::NfcCancel);ui_set_nfc({2,2,false});frame(d);
     click(d,100,158);shot("nfc-delete");click(d,321,268);assert(ui_take_net_action(a)&&a.kind==UiNetKind::NfcDelete);
@@ -145,9 +158,9 @@ int main(int argc,char**argv){
     b.count=2;b.phase=UiRadioPhase::Ready;strcpy(b.devices[0].name,"ZYD_0085820");strcpy(b.devices[0].address,"02:01:02:03:04:05");b.devices[0].address_type=1;b.devices[0].rssi=-55;
     strcpy(b.devices[1].name,"BLE device with very long name 123456789012345");ui_set_networks(b,w);shot("ble-scan");click(d,450,280);shot("ble-more");click(d,390,280);click(d,373,152);
     assert(ui_take_net_action(a)&&a.kind==UiNetKind::BleConnect&&a.address_type==1&&strcmp(a.address,"02:01:02:03:04:05")==0);
-    b.connected=true;b.saved=true;b.monitor_state=3;ui_set_networks(b,w);t.valid_mask=0;ui_update(t);shot("ble-linked");click(d,350,285);assert(ui_take_net_action(a)&&a.kind==UiNetKind::BleDisconnect);
+    b.connected=true;b.saved=true;b.monitor_state=3;ui_set_networks(b,w);t.valid_mask=0;t.extended_live=false;ui_update(t);shot("ble-linked");click(d,370,142);assert(ui_take_net_action(a)&&a.kind==UiNetKind::BleMonitorRetry);click(d,350,285);assert(ui_take_net_action(a)&&a.kind==UiNetKind::BleDisconnect);
     b.connected=false;b.monitor_state=0;b.phase=UiRadioPhase::Idle;b.lost=true;
-    ui_update(Telemetry{});ui_set_networks(b,w);shot("ble-lost");back();click(d,339,110);shot("wifi-idle");click(d,90,263);
+    ui_update(Telemetry{});ui_set_networks(b,w);shot("ble-lost");back();click(d,339,110);shot("wifi-idle");click(d,400,85);assert(ui_take_net_action(a)&&a.kind==UiNetKind::WifiScan);click(d,90,263);
     click(d,90,285);assert(ui_take_net_action(a)&&a.kind==UiNetKind::WifiScan);
     w.count=1;w.phase=UiRadioPhase::Ready;strcpy(w.networks[0].ssid,"Bench WiFi");w.networks[0].secured=true;w.networks[0].rssi=-44;
     ui_set_networks(b,w);frame(d);save(out+"/wifi-scan.ppm");click(d,200,110);frame(d);
@@ -159,7 +172,44 @@ int main(int argc,char**argv){
     click(d,230,276);assert(ui_take_net_action(a)&&a.kind==UiNetKind::OtaCheck);
     w.ota_state=uint8_t(OtaState::Available);ui_set_networks(b,w);frame(d);click(d,230,276);frame(d);save(out+"/ota-confirm.ppm");
     click(d,230,195);assert(ui_take_net_action(a)&&a.kind==UiNetKind::OtaInstall);
+    w.ota_state=uint8_t(OtaState::Downloading);w.ota_progress=55;strcpy(w.ota_message,"Downloading");ui_set_networks(b,w);shot("ota-progress");
+    w.ota_state=uint8_t(OtaState::Error);w.connected=false;w.radio_on=false;strcpy(w.ota_message,"Connection lost");ui_set_networks(b,w);shot("ota-error");
+    w.ota_state=uint8_t(OtaState::ReadyToReboot);ui_set_networks(b,w);frame(d);click(d,200,277);
+    assert(ui_take_net_action(a)&&a.kind==UiNetKind::OtaReboot);
     back();back();back();
+    w=UiWifiSnapshot{};b=UiBleSnapshot{};
+    for(int j=0;j<3;j++){
+      std::string lang=langs[j];ui_set_preferences(ui_preferences_decode(3,j));
+      t.connected=true;t.speed_kmh=0;t.valid_mask=T_ALL&~(T_RANGE|T_AVG);t.extended_live=true;
+      b.connected=true;b.control_ready=true;b.advanced_ready=true;b.monitor_state=2;
+      ui_update(t);ui_set_networks(b,w);shot("stationary-"+lang);menu();
+      click(d,100,260);shot("live-"+lang);
+      t.valid_mask=0;t.extended_live=false;ui_update(t);shot("stale-"+lang);
+      assert(!has_label(lv_screen_active(),"51.1 V"));
+      t.valid_mask=T_ALL;t.extended_live=true;ui_update(t);back();
+      click(d,345,260);click(d,347,274);shot("advanced-"+lang);
+      click(d,370,230);shot("editor-"+lang);b.connected=false;b.control_ready=false;b.advanced_ready=false;
+      ui_set_networks(b,w);frame(d);assert(!ui_take_net_action(a));back();back();
+      ui_update(Telemetry{});b.saved=true;b.reconnect=true;b.phase=UiRadioPhase::Error;ui_set_networks(b,w);
+      click(d,120,94);shot("ble-error-"+lang);
+      click(d,112,224);assert(ui_take_net_action(a)&&a.kind==UiNetKind::BleAuto);
+      click(d,365,225);assert(ui_take_net_action(a)&&a.kind==UiNetKind::BleForget);back();
+      click(d,122,178);ui_set_nfc({2,4,false,2,4});shot("duplicate-"+lang);
+      click(d,450,289);shot("tags-page2-"+lang);back();
+      click(d,338,95);w.phase=UiRadioPhase::Error;ui_set_networks(b,w);shot("wifi-error-"+lang);
+      click(d,115,270);w.phase=UiRadioPhase::Ready;w.count=4;
+      for(int k=0;k<4;k++){strcpy(w.networks[k].ssid,"WLAN-ABCDEFGHIJKLMNOPQRSTUVWXYZ1");w.networks[k].ssid[0]='A'+k;w.networks[k].rssi=-60;}
+      ui_set_networks(b,w);shot("wifi-long-"+lang);click(d,449,284);shot("wifi-page2-"+lang);
+      click(d,240,280);shot("manual-"+lang);back();back();back();back();
+      w=UiWifiSnapshot{};b=UiBleSnapshot{};ui_set_networks(b,w);
+    }
     t.valid_mask=T_SPEED;t.speed_kmh=20;ui_update(t);frame(d);menu();click(d,80,95);assert(!ui_take_net_action(a));
+    t.valid_mask=T_ALL;t.left=t.right=false;t.speed_provisional=false;t.speed_kmh=20;
+    ui_update(t);frame(d);flushed=0;
+    for(int k=0;k<20;k++){ui_update(t);frame(d);}
+    printf("Static 20 ticks: %llu pixels flushed\n",(unsigned long long)flushed);
+    flushed=0;t.speed_kmh=21;ui_update(t);frame(d);
+    printf("Speed step 20 to 21: %llu pixels flushed\n",(unsigned long long)flushed);
+    assert(flushed>0&&flushed<480*320);
     lv_mem_monitor_t mem{};lv_mem_monitor(&mem);printf("LVGL peak %zu bytes, free %zu bytes\n",mem.max_used,mem.free_size);puts("PASS: native LVGL layouts, glyphs, settings, BLE scan/select/disconnect, guarded connectivity, Wi-Fi scan/password, manual OTA controls");
 }

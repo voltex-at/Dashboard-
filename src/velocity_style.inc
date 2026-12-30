@@ -2,7 +2,7 @@
 constexpr uint32_t orange=0xff810d, cyan=0x13ebff, lime=0x58fa42, silver=0x8296a7;
 bool velocity(){return preferences.theme==KineticTheme::Velocity;}
 void slash(Pen p,int x,int y,int h,uint32_t c,int w=5){
-    int a=h/2;P points[]={{x,y+h},{x+a,y},{x+a+w,y},{x+w,y+h}};polygon(p,points,c);
+    int a=h/2;P points[]={{x,y+h},{x+a,y},{x+a+w,y},{x+w,y+h}};polygon(p,points,c);line(p,points[0],points[2],c,2);
 }
 void bevel(Pen p,int x,int y,int w,int h,int k,uint32_t c,int width=1){
     int r=x+w-1,b=y+h-1;
@@ -64,10 +64,11 @@ void pictogram(lv_event_t* e){
       P a[]={{5,8},{24,24},{14,31},{14,1},{24,8},{5,24}};stroke(p,a,TEXT,3,false);
     }else if(id==2){
       for(int i=0;i<4;i++){
-        int r=5+4*i;
+        int r=5+5*i;
         for(int j=-4;j<4;j++){
           float a=j*.18f,b=a+.18f;
           line(p,{int(7+r*cosf(a)),int(16+r*sinf(a))},{int(7+r*cosf(b)),int(16+r*sinf(b))},TEXT,3);
+          rect(p,int(7+r*cosf(a))-1,int(16+r*sinf(a))-1,3,3,TEXT,1);
         }
       }
     }else if(id==4){
@@ -82,3 +83,41 @@ void emblem(lv_obj_t* b,int x,int y,int id){
     auto* v=panel(b,x,y,33,33);lv_obj_add_event_cb(v,pictogram,LV_EVENT_DRAW_MAIN,(void*)intptr_t(id));
 }
 void divider(lv_obj_t* b,int x,int y,int h){auto* v=panel(b,x,y,1,h);lv_obj_set_style_bg_color(v,lv_color_hex(silver),0);lv_obj_set_style_bg_opa(v,LV_OPA_COVER,0);}
+void meter_icon(lv_event_t* e){
+    int i=int(intptr_t(lv_event_get_user_data(e)));Pen p=get_pen(e);
+    if(i==0){
+      rect(p,1,6,23,14,BG,2,TEXT);rect(p,24,10,3,6,TEXT);
+      if(last_telemetry.valid_mask&T_BATTERY)rect(p,4,9,int(last_telemetry.battery_pct*0.17f+0.5f),8,lime);
+    }else if(i==1){
+      P flash[]={{15,1},{5,15},{13,15},{10,25},{22,10},{14,10}};stroke(p,flash,TEXT,2);
+    }else if(i==2||i==7){
+      for(int j=0;j<=16;j++){float a=j*.19635f;rect(p,int(12-11*cosf(a)),int(17-11*sinf(a)),3,3,TEXT,1);}
+      line(p,{13,19},{20,10},TEXT,2);rect(p,11,17,5,5,TEXT,3);
+    }else if(i==3||i==4){
+      rect(p,5,5,17,17,BG,1,TEXT);
+      for(int j=8;j<=18;j+=5){
+        line(p,{1,j},{5,j},TEXT,2);line(p,{21,j},{25,j},TEXT,2);
+        if(i==4){line(p,{j,1},{j,5},TEXT,2);line(p,{j,21},{j,25},TEXT,2);}
+        else line(p,{9,j},{18,j},TEXT,1);
+      }
+    }else if(i==5){
+      rect(p,10,2,7,18,BG,4,TEXT);rect(p,7,14,13,12,BG,6,TEXT);rect(p,12,8,3,14,TEXT,1);rect(p,11,18,5,5,TEXT,3);
+    }else{
+      P route[]={{4,6},{7,15},{12,19},{18,16},{23,5}};stroke(p,route,TEXT,2,false);
+      rect(p,1,2,8,8,BG,5,TEXT);rect(p,18,2,8,8,BG,5,TEXT);
+    }
+}
+void pill(lv_obj_t* b,bool on){
+    lv_obj_set_style_bg_opa(b,LV_OPA_COVER,0);
+    lv_obj_set_style_radius(b,20,0);
+    lv_obj_set_style_bg_color(b,lv_color_hex(on?0xe56400:0x344452),0);
+    lv_obj_set_style_bg_color(b,lv_color_hex(0x875024),LV_STATE_PRESSED);
+    auto* knob=panel(b,on?54:4,4,30,30);
+    lv_obj_set_style_radius(knob,16,0);lv_obj_set_style_bg_color(knob,lv_color_hex(TEXT),0);lv_obj_set_style_bg_opa(knob,LV_OPA_COVER,0);
+    label(b,on?5:34,9,48,&dash_v16,TEXT,on?tr("ON","AN","WŁ"):tr("OFF","AUS","WYŁ"),LV_TEXT_ALIGN_CENTER);
+}
+void radioSwitch(int x,int y,bool on,UiNetKind kind,bool ok=true){
+    auto* hit=panel(net,x,y,98,46);lv_obj_add_flag(hit,LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(hit,simple_net,LV_EVENT_CLICKED,(void*)intptr_t(kind));
+    auto* b=panel(hit,5,4,88,38);pill(b,on);enabled(hit,ok);
+}

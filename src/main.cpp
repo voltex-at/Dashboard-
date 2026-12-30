@@ -148,7 +148,7 @@ void rememberTick(UiBleSnapshot& b){
   wasConnected=b.connected;
   b.saved=saved.addr[0];b.reconnect=saved.automatic;b.lost=lost;
   if(b.phase==UiRadioPhase::Error)requested=Peer{};
-  if(!b.saved||!b.reconnect||paused||demo||wifiActive()||b.connected||pure_ble_busy())return;
+  if(!b.saved||!b.reconnect||paused||demo||ui_radio_menu_active()||wifiActive()||b.connected||pure_ble_busy())return;
   UiNetAction a{};
   if(scanningForPeer){
     scanningForPeer=false;
