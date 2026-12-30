@@ -21,12 +21,12 @@ static constexpr char RELEASE_PUBLIC_KEY_PEM[]="";
 #include "release_version.h"
 #endif
 #ifndef DASHBOARD_VERSION
-#define DASHBOARD_VERSION "0.3.3"
+#define DASHBOARD_VERSION "0.4.0"
 #endif
 constexpr const char* BOARD_ID="waveshare_s3_lcd35_v2";
 Preferences prefs;
 bool displayOk=false, demo=false, prefsOk=false;
-UiPreferences selected{KineticTheme::Pro,UiLanguage::English};
+UiPreferences selected{KineticTheme::Velocity,UiLanguage::English};
 String input;
 bool overflow=false;
 uint32_t lastRefresh=0;
@@ -79,7 +79,7 @@ void wifiUiTick(){
     else if(millis()-wifiStarted>25000){wifiForget();wifiUi.phase=UiRadioPhase::Error;}
   }
   memset(wifiUi.ssid,0,sizeof(wifiUi.ssid));memset(wifiUi.ip,0,sizeof(wifiUi.ip));
-  if(wifiUi.connected){strlcpy(wifiUi.ssid,WiFi.SSID().c_str(),sizeof(wifiUi.ssid));strlcpy(wifiUi.ip,WiFi.localIP().toString().c_str(),sizeof(wifiUi.ip));}
+  if(wifiUi.connected){static uint32_t lastRssi=0;if(!wifiUi.rssi||millis()-lastRssi>3000){wifiUi.rssi=WiFi.RSSI();lastRssi=millis();}strlcpy(wifiUi.ssid,WiFi.SSID().c_str(),sizeof(wifiUi.ssid));strlcpy(wifiUi.ip,WiFi.localIP().toString().c_str(),sizeof(wifiUi.ip));}
   const auto status=ota_status();
   static OtaState previous=OtaState::Disabled;
   if(wifiActive()&&!otaBusy()&&(
@@ -98,8 +98,8 @@ void wifiUiTick(){
 
 
 void help(){
-  Serial.println("Dashboardy " DASHBOARD_VERSION " | Kinetic | Waveshare 3.5 rev2");
-  Serial.println("help | theme pro | theme sport | theme apex | lang en | lang de | lang pl | demo on | demo off | wifi set <SSID>|<password> | wifi forget | wifi status");
+  Serial.println("Dashboardy " DASHBOARD_VERSION " | Velocity | Waveshare 3.5 rev2");
+  Serial.println("help | theme velocity | theme pro | theme sport | theme apex | lang en | lang de | lang pl | demo on | demo off | wifi set <SSID>|<password> | wifi forget | wifi status");
   Serial.println("heap status | touch status | touch trace on | touch trace off | touch map 0..7 | touch reinit");
   Serial.println("ota check | ota status | ota install PARKED_POWERED | ota reboot PARKED_POWERED");
   Serial.println("BLE: ble scan | ble target | ble connect | ble gatt | ble readall | ble read | ble subscribe");
@@ -123,10 +123,61 @@ bool wifiConnect(const char* ssid,const char* password){
   if(!ui_wifi_credentials_valid(ssid,password)||wifiScanRunning||!wifiAllowed()||otaBusy())return false;
   wifiSsid=ssid;wifiPass=password;connectWifi();return true;
 }
+// UI task owns saved peer data. Reconnect uses a fresh scan, never replays settings.
+struct Peer {char addr[18];uint8_t type,automatic;};
+Peer saved{},requested{};
+bool wasConnected=false,lost=false,paused=false,scanningForPeer=false;
+uint32_t duePeer=0;
+void persistPeer(){
+  if(!prefsOk)return;
+  if(!saved.addr[0])prefs.remove("ble_peer");
+  else if(prefs.putBytes("ble_peer",&saved,sizeof(saved))!=sizeof(saved))Serial.println("Failed to save BLE peer");
+}
+void rememberTick(UiBleSnapshot& b){
+  if(b.connected&&!wasConnected){
+    if(requested.addr[0]){
+      if(strcmp(requested.addr,saved.addr)||requested.type!=saved.type){saved=requested;persistPeer();}
+      paused=false;
+    }
+    requested=Peer{};lost=false;scanningForPeer=false;
+  }
+  if(!b.connected&&wasConnected){
+    lost=!paused;
+    duePeer=millis()+5000;
+  }
+  wasConnected=b.connected;
+  b.saved=saved.addr[0];b.reconnect=saved.automatic;b.lost=lost;
+  if(b.phase==UiRadioPhase::Error)requested=Peer{};
+  if(!b.saved||!b.reconnect||paused||demo||wifiActive()||b.connected||pure_ble_busy())return;
+  UiNetAction a{};
+  if(scanningForPeer){
+    scanningForPeer=false;
+    if(b.phase!=UiRadioPhase::Ready)return;
+    for(uint8_t i=0;i<b.count;i++){
+      auto& d=b.devices[i];
+      if(!strcmp(d.address,saved.addr)&&d.address_type==saved.type){
+        a.kind=UiNetKind::BleConnect;strlcpy(a.address,saved.addr,sizeof(a.address));a.address_type=saved.type;
+        if(pure_ble_ui_request(a))requested=saved;
+        break;
+      }
+    }
+  }else if(int32_t(millis()-duePeer)>=0){
+    a.kind=UiNetKind::BleScan;scanningForPeer=pure_ble_ui_request(a);duePeer=millis()+30000;
+  }
+}
 void networkAction(const UiNetAction& a){
   switch(a.kind){
     case UiNetKind::BleMonitorRetry:case UiNetKind::VehicleSetting:if(!demo&&!wifiActive())pure_ble_ui_request(a);break;
-    case UiNetKind::BleScan:case UiNetKind::BleConnect:case UiNetKind::BleDisconnect:if(!wifiActive())pure_ble_ui_request(a);break;
+    case UiNetKind::BleScan:case UiNetKind::BleConnect:case UiNetKind::BleDisconnect:
+      if(!wifiActive()&&pure_ble_ui_request(a)){
+        paused=true;lost=false;scanningForPeer=false;requested=Peer{};
+        if(a.kind==UiNetKind::BleConnect){strlcpy(requested.addr,a.address,sizeof(requested.addr));requested.type=a.address_type;}
+      }break;
+    case UiNetKind::BleAuto:
+      if(saved.addr[0]){saved.automatic=!saved.automatic;paused=false;duePeer=millis()+3000;persistPeer();}break;
+    case UiNetKind::BleForget:saved=Peer{};requested=Peer{};scanningForPeer=false;lost=false;persistPeer();break;
+    case UiNetKind::NfcCancel:nfc_cancel();break;
+    case UiNetKind::NfcDelete:nfc_remove(a.setting_field,a.setting_value);break;
     case UiNetKind::WifiScan:wifiScan();break;
     case UiNetKind::WifiConnect:if(!wifiConnect(a.ssid,a.password))wifiUi.phase=UiRadioPhase::Error;break;
     case UiNetKind::WifiDisconnect:wifiForget();break;
@@ -142,6 +193,7 @@ void networkAction(const UiNetAction& a){
 void process(String line){
   line.trim();
   if((line=="ble"||line.startsWith("ble ")||line.startsWith("ble\t"))&&wifiActive()){Serial.println("Turn off OTA Wi-Fi before BLE.");return;}
+  if(line=="ble disconnect"||line=="ble clear"||line=="ble scan"||line.startsWith("ble target ")){paused=true;scanningForPeer=false;requested=Peer{};}
   if(pure_ble_command(line)||nfc_command(line))return;
   if(line=="help"){help();return;}
   if(line=="heap status"){char line[180];heap_format(line,sizeof(line),"manual");Serial.println(line);capture_record(line);return;}
@@ -154,6 +206,7 @@ void process(String line){
     if(board_touch_set_map(mode)&&prefsOk&&prefs.putUChar("touch_map",mode)!=1)Serial.println("Touch map save failed");
     return;
   }
+  if(line=="theme velocity"){selectTheme(KineticTheme::Velocity);return;}
   if(line=="theme pro"){selectTheme(KineticTheme::Pro);return;}
   if(line=="theme sport"){selectTheme(KineticTheme::Sport);return;}
   if(line=="theme apex"){selectTheme(KineticTheme::Apex);return;}
@@ -200,7 +253,7 @@ void setup(){
   Serial.begin(115200);delay(250);
   displayOk=board_display_begin();
   prefsOk=prefs.begin("dashboard",false);
-  if(prefsOk){uint8_t packed=prefs.getUChar("ui_config",prefs.getBool("sport",false)?1:0);selected=(packed&0xf0)?ui_preferences_decode(255,255):ui_preferences_decode(packed&3,(packed>>2)&3);}
+  if(prefsOk){uint8_t packed=prefs.getUChar("ui_config",prefs.isKey("sport")?(prefs.getBool("sport",false)?1:0):3);selected=(packed&0xf0)?ui_preferences_decode(255,255):ui_preferences_decode(packed&3,(packed>>2)&3);}
   if(displayOk){
     uint8_t map=prefsOk?prefs.getUChar("touch_map",0):0;
     if(map>7)map=0;
@@ -209,6 +262,10 @@ void setup(){
   }
   capture_begin();
   pure_ble_begin();
+  if(prefsOk&&prefs.getBytesLength("ble_peer")==sizeof(saved)){
+    if(prefs.getBytes("ble_peer",&saved,sizeof(saved))!=sizeof(saved)||saved.addr[17]!=0||saved.type>3||saved.automatic>1)saved=Peer{};
+  }
+  duePeer=millis()+5000;
   WiFi.persistent(false);
   WiFi.setAutoReconnect(false);
   WiFi.mode(WIFI_OFF);
@@ -231,7 +288,7 @@ void loop(){
   pure_ble_tick();
   nfc_tick();
   const uint32_t now=millis();
-  if(now-lastRefresh>=100){lastRefresh=now;wifiUiTick();if(displayOk){ui_update(demo?demoData(now):pure_ble_telemetry());ui_set_networks(pure_ble_ui_snapshot(),wifiUi);ui_set_nfc(nfc_ui_snapshot());}}
+  if(now-lastRefresh>=100){lastRefresh=now;wifiUiTick();if(displayOk){ui_update(demo?demoData(now):pure_ble_telemetry());static UiBleSnapshot b{};b=pure_ble_ui_snapshot();rememberTick(b);ui_set_networks(b,wifiUi);ui_set_nfc(nfc_ui_snapshot());}}
   if(displayOk){
     lv_timer_handler();
     UiPreferences requested;

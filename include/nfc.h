@@ -8,3 +8,6 @@ const char* nfc_status();
 
 #include "ui_connectivity.h"
 UiNfcSnapshot nfc_ui_snapshot();
+
+void nfc_cancel();
+void nfc_remove(uint8_t index,uint8_t expectedRevision);

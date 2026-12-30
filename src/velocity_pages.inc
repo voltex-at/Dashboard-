@@ -1,0 +1,172 @@
+void nav(int x,int y,int w,int h,const char* s,NetPage target,bool hot=false){
+    auto* b=action(net,x,y,w,h,s,net_open,(void*)intptr_t(target));if(hot)primary(b);
+}
+void radio(int x,int y,int w,int h,const char* s,UiNetKind k,bool hot=false,bool ok=true){
+    auto* b=action(net,x,y,w,h,s,simple_net,(void*)intptr_t(k));if(hot)primary(b);enabled(b,ok);
+}
+void header(const char* title){
+    lv_obj_add_event_cb(net,ribbon,LV_EVENT_DRAW_MAIN,nullptr);
+    action(net,10,5,47,44,LV_SYMBOL_LEFT,net_back,nullptr,&lv_font_montserrat_22);
+    label(net,80,13,230,&dash_v22,TEXT,title);
+    if(netPage!=NetPage::WifiForm){
+        if(demo_enabled)label(net,349,17,112,&dash_v16,cyan,"DEMO",LV_TEXT_ALIGN_RIGHT);
+        else {auto* l=label(net,346,15,111,&dash_v16,cyan,"",LV_TEXT_ALIGN_RIGHT);
+        std::time_t now=std::time(nullptr);std::tm tm{};char tmstr[12]="";
+        if(now>1704067200&&localtime_r(&now,&tm))std::strftime(tmstr,12,"%H:%M",&tm);
+        lv_label_set_text(l,tmstr);}
+    }
+}
+void hub(){
+    const char* names[]={"BLE","WI-FI","NFC",tr("DISPLAY","DISPLAY","EKRAN"),tr("TELEMETRY","TELEMETRIE","TELEMETRIA"),tr("VEHICLE","FAHRZEUG","POJAZD")};
+    const char* subs[]={tr("Scan · Pair","Suche · Koppeln","Skanuj · Połącz"),tr("Networks · OTA","Netze · OTA","Sieci · OTA"),tr("Reader · Tags","Leser · Karten","Czytnik · Karty"),tr("Theme · Language","Design · Sprache","Motyw · Język"),tr("LIVE · Sources","LIVE · Quellen","LIVE · Źródła"),tr("Mode · Limits","Modus · Limits","Tryb · Limity")};
+    NetPage pages[]={NetPage::Ble,NetPage::Wifi,NetPage::Nfc,NetPage::Appearance,NetPage::Details,NetPage::Menu};
+    for(int i=0;i<6;i++){
+      auto* b=action(net,8+236*(i%2),68+82*(i/2),228,75,"",net_open,(void*)intptr_t(pages[i]),F16,true);
+      emblem(b,16,21,i);divider(b,60,17,41);label(b,71,14,132,&dash_v16,TEXT,names[i]);label(b,71,37,137,F12,TEXT,subs[i]);
+      sym(b,196,26,23,LV_SYMBOL_RIGHT,TEXT,F18);
+    }
+}
+void scrollName(lv_obj_t* b,int x,int y,int w,const char* s,const lv_font_t* f){
+    auto* name=label(b,x,y,w,f,TEXT,s);lv_label_set_long_mode(name,LV_LABEL_LONG_SCROLL_CIRCULAR);
+}
+void step(lv_event_t* e){pageIndex+=intptr_t(lv_event_get_user_data(e));render_net();}
+void pager(int count,int per,int x,int y){
+    if(pageIndex)action(net,x,y,48,45,"<",step,(void*)intptr_t(-1));
+    if((pageIndex+1)*per<count)action(net,x+53,y,48,45,">",step,(void*)1);
+}
+void bluetooth(){
+    auto& b=bleState;bool busy=b.phase==UiRadioPhase::Scanning||b.phase==UiRadioPhase::Connecting;
+    if(wifiState.radio_on){label(net,16,100,448,F16,MUTED,tr("Turn off Wi-Fi first","WLAN zuerst ausschalten","Najpierw wyłącz Wi-Fi"));nav(12,203,456,58,"WI-FI",NetPage::Wifi);return;}
+    card_bg(8,64,464,45);sym(net,18,76,30,LV_SYMBOL_REFRESH,cyan,F18);
+    label(net,60,76,268,&dash_v16,b.connected?lime:orange,b.lost&&!busy?tr("Link lost","Verbindung verloren","Utracono łącze"):phase_text(b.phase,b.connected));
+    if(b.connected){
+      card_bg(8,116,464,84,true);
+      label(net,25,130,418,&dash_v16,cyan,monitor_text());
+      label(net,25,158,418,F12,MUTED,tr("FFF2 · speed, signals    F1F2 · extended data","FFF2 · Tempo, Blinker    F1F2 · Live-Daten","FFF2 · prędkość, kierunki    F1F2 · pełne dane"));
+      if(b.monitor_state==3)radio(302,119,155,45,tr("Retry LIVE","LIVE erneut","Ponów LIVE"),UiNetKind::BleMonitorRetry);
+      radio(8,262,464,50,tr("Disconnect","Trennen","Rozłącz"),UiNetKind::BleDisconnect);
+    }else{
+      if(pageIndex>=b.count)pageIndex=0;
+      char info[64];snprintf(info,sizeof(info),"%u / %u",b.count?pageIndex+1:0,b.count);
+      label(net,357,77,91,F16,MUTED,info,LV_TEXT_ALIGN_RIGHT);
+      if(!busy&&b.count){
+        auto& d=b.devices[pageIndex];
+        auto* tile=card_bg(8,115,464,85,true);emblem(tile,18,26,0);divider(tile,61,14,56);
+        scrollName(tile,74,13,207,d.name[0]?d.name:d.address,&dash_v22);
+        snprintf(info,sizeof(info),"%s   %d dBm",d.address,d.rssi);label(tile,74,45,210,F12,TEXT,info);
+        primary(action(net,301,130,155,52,tr("Connect","Verbinden","Połącz"),ble_pick,(void*)intptr_t(pageIndex)));
+      }else label(net,17,143,439,F16,MUTED,busy?phase_text(b.phase,false):tr("No devices. Start a scan.","Keine Geräte. Suche starten.","Brak urządzeń. Uruchom skanowanie."));
+      radio(8,262,b.count>1?351:464,50,tr("Scan BLE","BLE suchen","Skanuj BLE"),UiNetKind::BleScan,false,!busy);
+      if(!busy)pager(b.count,1,370,265);
+    }
+    if(b.saved){
+      radio(8,208,280,45,b.reconnect?tr("Auto reconnect · ON","Automatik · AN","Łącz ponownie · WŁ"):tr("Auto reconnect · OFF","Automatik · AUS","Łącz ponownie · WYŁ"),UiNetKind::BleAuto,b.reconnect,!busy);
+      radio(297,208,175,45,tr("Forget","Vergessen","Zapomnij"),UiNetKind::BleForget,false,!busy);
+    }else label(net,15,222,450,F12,MUTED,tr("Remembered after connecting from this list","Speichern nach Verbindung über diese Liste","Po połączeniu z listy urządzenie zostanie zapamiętane"));
+}
+void wireless(){
+    auto& w=wifiState;auto s=OtaState(w.ota_state);
+    bool busy=s==OtaState::Downloading||s==OtaState::Checking;
+    if(bleState.connected||demo_enabled){
+      label(net,16,98,448,F16,MUTED,demo_enabled?tr("Exit demo via USB: demo off","Demo per USB beenden: demo off","Wyłącz demo przez USB: demo off"):tr("Disconnect BLE first","Zuerst BLE trennen","Najpierw rozłącz BLE"));
+      if(!demo_enabled)nav(10,200,460,55,"BLE",NetPage::Ble);return;
+    }
+    if(netPage==NetPage::Networks){
+      if(pageIndex*3>=w.count)pageIndex=0;
+      bool scanning=w.phase==UiRadioPhase::Scanning||w.phase==UiRadioPhase::Connecting;
+      label(net,14,65,451,F16,cyan,(!scanning&&!w.count)?tr("No networks","Keine Netze","Brak sieci"):phase_text(w.phase,false));
+      if(!scanning)for(int j=0;j<3;j++){
+        int i=pageIndex*3+j;if(i>=w.count)break;
+        auto& n=w.networks[i];auto* b=action(net,8,90+j*55,464,51,"",wifi_pick,(void*)intptr_t(i),F16,true);
+        scrollName(b,20,14,294,n.ssid,&dash_v16);char v[36];snprintf(v,sizeof(v),"%s  %d dBm",n.secured?"WPA":"OPEN",n.rssi);label(b,318,16,125,F12,MUTED,v,LV_TEXT_ALIGN_RIGHT);
+      }
+      radio(8,265,154,46,tr("Scan","Suchen","Skanuj"),UiNetKind::WifiScan,true,!scanning);
+      enabled(action(net,170,265,190,46,tr("Manual SSID","Manuell","Ręcznie"),wifi_manual),!scanning);
+      if(!scanning)pager(w.count,3,370,265);return;
+    }
+    if(netPage==NetPage::Ota){
+      const char* states[]={tr("No OTA trust keys","OTA-Schlüssel fehlen","Brak kluczy OTA"),"OTA",tr("Checking","Prüfen","Sprawdzanie"),tr("Up to date","Aktuell","Aktualna wersja"),tr("Available","Verfügbar","Dostępna wersja"),tr("Installing","Installation","Instalacja"),tr("Restart required","Neustart nötig","Wymagany restart"),tr("Error","Fehler","Błąd")};
+      card_bg(8,68,464,153,true);
+      label(net,25,84,430,&dash_v22,cyan,states[w.ota_state]);char info[75];snprintf(info,sizeof(info),"%s   %u%%",w.ota_version,w.ota_progress);
+      label(net,25,114,420,F16,TEXT,busy?info:w.ota_version);
+      auto* msg=label(net,25,140,418,F12,MUTED,w.ota_message);lv_label_set_long_mode(msg,LV_LABEL_LONG_WRAP);
+      if(s==OtaState::ReadyToReboot)radio(8,253,464,58,tr("Restart","Neustart","Restart"),UiNetKind::OtaReboot,true);
+      else if(!w.connected)label(net,15,255,445,F16,MUTED,tr("Connect Wi-Fi","WLAN verbinden","Połącz Wi-Fi"));
+      else if(s==OtaState::Available)nav(8,253,464,58,tr("Review installation","Installation prüfen","Sprawdź instalację"),NetPage::OtaConfirm,true);
+      else if(!busy&&s!=OtaState::Disabled)radio(8,253,464,58,tr("Check update","Update suchen","Sprawdź aktualizację"),UiNetKind::OtaCheck,true);
+      return;
+    }
+    card_bg(8,65,464,51);emblem(net,22,76,1);label(net,80,76,211,&dash_v22,TEXT,"WI-FI");
+    radio(350,68,110,45,w.radio_on?"ON":"OFF",w.radio_on?UiNetKind::WifiDisconnect:UiNetKind::WifiScan,w.radio_on,!busy);
+    card_bg(8,124,464,110,true);sym(net,19,154,66,LV_SYMBOL_WIFI,cyan,&lv_font_montserrat_40);divider(net,97,142,72);
+    scrollName(net,112,139,337,w.connected?w.ssid:phase_text(w.phase,false),&dash_v22);
+    if(w.connected){char v[68];snprintf(v,sizeof(v),"%s   %d dBm   %s",phase_text(w.phase,true),w.rssi,w.ip);label(net,112,178,337,F16,lime,v);}
+    else label(net,112,181,345,F12,MUTED,w.phase==UiRadioPhase::Error?tr("Check SSID, password and signal","Netz, Passwort und Signal prüfen","Sprawdź SSID, hasło i zasięg"):tr("Wi-Fi for OTA only","WLAN nur für OTA","Wi-Fi tylko do OTA"));
+    if(w.connected)radio(8,243,226,52,tr("Disconnect","Trennen","Rozłącz"),UiNetKind::WifiDisconnect,false,!busy);
+    else nav(8,243,226,52,tr("Networks","Netze","Sieci"),NetPage::Networks,true);
+    nav(242,243,230,52,"OTA",NetPage::Ota);
+    label(net,13,299,452,F12,MUTED,s==OtaState::Disabled?tr("OTA disabled · no trust keys","OTA inaktiv · Schlüssel fehlen","OTA wyłączone · brak kluczy"):w.ota_message);
+}
+uint8_t removeIndex=0,removeVersion=0;
+void removeAsk(lv_event_t* e){removeIndex=intptr_t(lv_event_get_user_data(e));removeVersion=nfcState.version;open_net(NetPage::DeleteCard);}
+void removeCard(lv_event_t*){
+    UiNetAction a{};a.kind=UiNetKind::NfcDelete;a.setting_field=removeIndex;a.setting_value=removeVersion;
+    if(queue_net(a))open_net(NetPage::Nfc);
+}
+void cards(){
+    auto n=nfcState;
+    if(netPage==NetPage::DeleteCard){
+        char txt[86];snprintf(txt,sizeof(txt),tr("Delete local card %u?","Lokale Karte %u löschen?","Usunąć lokalną kartę %u?"),removeIndex+1);
+        label(net,15,130,450,&dash_v22,TEXT,txt,LV_TEXT_ALIGN_CENTER);
+        action(net,12,245,210,56,tr("Cancel","Abbrechen","Anuluj"),net_back);
+        primary(action(net,229,245,239,56,tr("Delete","Löschen","Usuń"),removeCard));return;
+    }
+    const char* status=n.state==2?tr("Reader ready","Leser bereit","Czytnik gotowy"):n.state==1?tr("Initializing","Initialisierung","Inicjalizacja"):n.state==3?tr("Check PN532 · I2C","PN532 · I2C prüfen","Sprawdź PN532 · I2C"):tr("Reader off","Leser aus","Czytnik wyłączony");
+    card_bg(8,64,464,48);emblem(net,17,71,2);
+    label(net,63,78,228,&dash_v16,n.state==2?lime:orange,status);
+    char v[32];snprintf(v,sizeof(v),"%u / 4",n.count);label(net,288,78,65,F16,MUTED,n.state==2?v:"");
+    bool active=n.state==2||n.state==1;
+    radio(361,66,103,44,active?"OFF":"ON",active?UiNetKind::NfcOff:UiNetKind::NfcOn,!active);
+    const char* result[]={tr("Local tags only · no scooter lock","Nur lokal · keine Rollersperre","Karty lokalne · bez blokady pojazdu"),tr("Card added","Gespeichert","Dodano kartę"),tr("Already registered","Bereits registriert","Karta już zapisana"),tr("List full","Liste voll","Lista pełna"),tr("Storage error","Speicherfehler","Błąd zapisu"),tr("Timed out","Zeit abgelaufen","Upłynął czas"),tr("Remove card first","Karte entfernen","Odsuń kartę"),tr("Deleted","Gelöscht","Usunięto"),tr("Recognized locally","Lokal erkannt","Rozpoznano lokalnie"),tr("Unknown card","Unbekannte Karte","Nieznana karta")};
+    label(net,14,116,450,F12,n.armed?orange:cyan,n.armed?tr("Present a card · 30 s","Karte auflegen · 30 s","Przyłóż kartę · 30 s"):result[n.result]);
+    if(pageIndex*2>=n.count)pageIndex=0;
+    if(n.state==2&&!n.armed)for(int j=0;j<2;j++){
+        int i=pageIndex*2+j;if(i>=n.count)break;
+        auto* b=action(net,8,137+j*57,464,54,"",removeAsk,(void*)intptr_t(i),F16,true);
+        emblem(b,20,11,2);divider(b,67,10,34);
+        snprintf(v,sizeof(v),"%s %u",tr("Card","Karte","Karta"),i+1);label(b,88,11,185,&dash_v22,TEXT,v);
+        label(b,272,17,155,F12,MUTED,tr("Remove...","Entfernen...","Usuń..."),LV_TEXT_ALIGN_RIGHT);
+        sym(b,425,16,24,LV_SYMBOL_RIGHT,TEXT,F16==F18?F14:F18);
+    }
+    if(n.state==2){
+      radio(8,260,n.count>2&&!n.armed?350:464,51,n.armed?tr("Cancel","Abbrechen","Anuluj"):n.count==4?tr("List full","Liste voll","Lista pełna"):tr("+ Add card","+ Karte hinzufügen","+ Dodaj kartę"),n.armed?UiNetKind::NfcCancel:UiNetKind::NfcEnroll,true,n.armed||n.count<4);
+      if(!n.armed)pager(n.count,2,370,263);
+    }
+}
+void displayPage(){
+    label(net,15,65,451,F12,MUTED,tr("Cockpit theme","Cockpit-Design","Motyw kokpitu"));
+    const char* names[]={"PRO","SPORT","APEX","VELOCITY"};
+    for(int i=0;i<4;i++)choices[i]=action(net,8+i*117,85,112,65,names[i],choose,(void*)intptr_t(i));
+    label(net,15,162,450,F12,MUTED,tr("Language","Sprache","Język"));
+    const char* langs[]={"English","Deutsch","Polski"};
+    for(int i=0;i<3;i++)choices[i+4]=action(net,8+i*156,184,151,53,langs[i],choose,(void*)intptr_t(i+4));
+    action(net,8,260,192,51,tr("Cancel","Abbrechen","Anuluj"),net_back);
+    primary(action(net,208,260,264,51,tr("Apply","Übernehmen","Zastosuj"),settings_apply));
+    refresh_choice_styles();
+}
+void details(){
+    const char* titles[]={tr("Battery","Akku","Bateria"),tr("Voltage","Spannung","Napięcie"),tr("Current","Strom","Prąd"),tr("Power VxA","Watt VxA","Moc VxA"),tr("Controller","Regler","Sterownik"),tr("Motor","Motor","Silnik"),tr("Trip","Strecke","Dystans"),tr("Odometer","Gesamt","Przebieg")};
+    const char* pics[]={LV_SYMBOL_BATTERY_FULL,LV_SYMBOL_CHARGE,LV_SYMBOL_REFRESH,LV_SYMBOL_POWER,LV_SYMBOL_SETTINGS,LV_SYMBOL_WARNING,LV_SYMBOL_GPS,LV_SYMBOL_LOOP};
+    for(int i=0;i<8;i++){
+        int x=8+i%2*236,y=65+i/2*54;
+        auto* c=card_bg(x,y,228,50,true);
+        sym(c,10,14,29,pics[i],i==0?lime:TEXT,F18);divider(c,41,11,28);
+        label(c,47,16,73,F12,TEXT,titles[i]);
+        detail_values[i]=label(c,113,10,103,&dash_v22,TEXT,"--",LV_TEXT_ALIGN_RIGHT);
+    }
+    detail_values[8]=label(net,10,285,95,F16,TEXT,"--");
+    label(net,107,286,24,F12,MUTED,"CC");detail_values[9]=label(net,134,286,51,F12,TEXT,"--");
+    detail_status=label(net,180,285,286,F12,cyan,monitor_text(),LV_TEXT_ALIGN_RIGHT);
+    label(net,11,303,457,F12,MUTED,tr("* provisional   -- unavailable","* vorläufig   -- nicht verfügbar","* wstępne   -- brak danych"));
+    ui_update(last_telemetry);
+}

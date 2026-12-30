@@ -27,19 +27,13 @@ jobs:
       - run: g++ -std=c++11 -Wall -Wextra -Werror -Iinclude test/indicator_blink_test.cpp -o /tmp/indicator_blink_test && /tmp/indicator_blink_test
       - run: g++ -std=c++11 -Wall -Wextra -Werror -Iinclude test/air6_f1f2_test.cpp -o /tmp/air6_f1f2_test && /tmp/air6_f1f2_test
       - run: g++ -std=c++11 -Wall -Wextra -Werror -Iinclude test/air6_settings_test.cpp -o /tmp/air6_settings_test && /tmp/air6_settings_test
-      - run: pio pkg install -e waveshare_s3_lcd35_v2 --library "lvgl/lvgl@9.2.2" --no-save
-      - run: tar -C .pio/libdeps/waveshare_s3_lcd35_v2/lvgl -czf lvgl-src.tgz src lvgl.h lv_version.h LICENCE.txt || tar -C .pio/libdeps/waveshare_s3_lcd35_v2/lvgl -czf lvgl-src.tgz src lvgl.h lv_version.h
-      - uses: actions/upload-artifact@v4
-        with:
-          name: lvgl-host-source
-          path: lvgl-src.tgz
       - run: pio run -e waveshare_s3_lcd35_v2
       - run: python scripts/verify_memory_layout.py
       - run: python scripts/merge_usb_image.py --output dist/firmware-merged.bin
       - run: bash scripts/render_ui_host.sh dist/ui
       - uses: actions/upload-artifact@v4
         with:
-          name: Dashboardy-0.3.3-DEV-waveshare-s3-35-v2
+          name: Dashboardy-0.4.0-DEV-waveshare-s3-35-v2
           path: |
             .pio/build/waveshare_s3_lcd35_v2/firmware.bin
             .pio/build/waveshare_s3_lcd35_v2/bootloader.bin
@@ -50,6 +44,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
-          name: Dashboardy-0.3.3-diagnostics-not-for-install
+          name: Dashboardy-0.4.0-diagnostics-not-for-install
           path: dist/ui/*.ppm
           if-no-files-found: ignore

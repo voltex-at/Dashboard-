@@ -60,17 +60,17 @@ int main(int argc,char**argv){
     assert(has_label(lv_screen_active(),"SPORT")&&has_label(lv_screen_active(),"--%")&&has_label(lv_screen_active(),"km/h*"));
     save(out+"/air6-live.ppm");
     // Verify rendered RGB565 pixels inside arrow shafts, not just model values.
-    const auto leftOn=screen[19*480+110], rightOff=screen[19*480+362];
+    const auto leftOn=screen[22*480+165], rightOff=screen[22*480+190];
     tick+=500;ui_update(live);frame(d);
-    const auto leftOff=screen[19*480+110];assert(leftOff!=leftOn);
+    const auto leftOff=screen[22*480+165];assert(leftOff!=leftOn);
     save(out+"/air6-left-dim.ppm");
-    tick+=500;ui_update(live);frame(d);assert(screen[19*480+110]==leftOn);
+    tick+=500;ui_update(live);frame(d);assert(screen[22*480+165]==leftOn);
     live.left=false;live.right=true;ui_update(live);frame(d);
-    const auto rightOn=screen[19*480+362];assert(rightOn!=rightOff&&screen[19*480+110]==leftOff);
+    const auto rightOn=screen[22*480+190];assert(rightOn!=rightOff&&screen[22*480+165]==leftOff);
     save(out+"/air6-right-bright.ppm");
-    tick+=500;ui_update(live);frame(d);assert(screen[19*480+362]==rightOff);
+    tick+=500;ui_update(live);frame(d);assert(screen[22*480+190]==rightOff);
     live.left=true;ui_update(live);frame(d);
-    assert(screen[19*480+110]==leftOn&&screen[19*480+362]==rightOn);
+    assert(screen[22*480+165]==leftOn&&screen[22*480+190]==rightOn);
     uint8_t a1pkt[25]{};a1pkt[0]=0xAB;a1pkt[1]=0xA1;a1pkt[2]=25;a1pkt[9]=79;
     crc=zyd_candidate::checksum(a1pkt,23);a1pkt[23]=uint8_t(crc);a1pkt[24]=uint8_t(crc>>8);
     air6_rx::BatterySample soc{};assert(air6_rx::parse_battery(a1pkt,25,soc,1,100));
@@ -80,23 +80,21 @@ int main(int argc,char**argv){
     live.cruise_enabled=false;ui_update(live);frame(d);assert(has_label(lv_screen_active(),"CC OFF"));
     save(out+"/air6-cruise-off.ppm");
     live.left=live.right=false;ui_update(live);frame(d);
-    assert(screen[19*480+110]==leftOff&&screen[19*480+362]==rightOff);
+    assert(screen[22*480+165]==leftOff&&screen[22*480+190]==rightOff);
     ui_update(air6_rx::snapshot(sample,true,1,2000));frame(d);
     assert(has_label(lv_screen_active(),"NO DATA")&&has_label(lv_screen_active(),"CC --"));
     save(out+"/air6-stale.ppm");
     Telemetry t;t.connected=true;t.valid_mask=T_ALL;t.speed_kmh=25;t.battery_pct=78;t.voltage_v=49.2;t.current_a=8.5f;t.power_w=t.voltage_v*t.current_a;t.range_km=32;t.trip_km=4.8;t.odo_km=182;t.avg_kmh=18.6;t.temp_c=38;t.mode=2;t.left=true;t.headlight=true;
     ui_set_demo(true);ui_update(t);frame(d);
-    // Real settings tabs, independent vehicle controls, and style changes.
-    click(d,324,18);save(out+"/vehicle-demo-en.ppm");
-    click(d,202,66);save(out+"/settings-en.ppm");
-    click(d,397,145);click(d,397,235);click(d,91,290);UiPreferences result;assert(!ui_take_preferences_change(result));
-    click(d,202,66);click(d,397,145);click(d,397,235);click(d,312,290);
+    auto back=[&](){click(d,32,28);};auto menu=[&](){click(d,452,21);};
+    auto shot=[&](std::string name){frame(d);save(out+"/"+name+".ppm");};
+    shot("velocity-en");menu();shot("hub-en");click(d,306,164);shot("settings-en");
+    click(d,280,112);click(d,397,205);click(d,91,290);UiPreferences result;assert(!ui_take_preferences_change(result));
+    click(d,310,167);click(d,286,112);click(d,397,205);click(d,312,290);
     assert(ui_take_preferences_change(result));assert(result.theme==KineticTheme::Apex&&result.language==UiLanguage::Polish);
-    ui_set_preferences(result);frame(d);save(out+"/apex-pl.ppm");
-    click(d,324,18);save(out+"/vehicle-demo-pl.ppm");click(d,202,66);save(out+"/settings-pl.ppm");click(d,440,24);
-    // All three languages × three designs, including native font coverage.
-    const char* names[]={"pro","sport","apex"};const char* langs[]={"en","de","pl"};
-    for(int i=0;i<3;i++)for(int j=0;j<3;j++){ui_set_preferences(ui_preferences_decode(i,j));frame(d);save(out+"/"+names[i]+"-"+langs[j]+".ppm");}
+    ui_set_preferences(result);shot("apex-pl");
+    const char* names[]={"pro","sport","apex","velocity"};const char* langs[]={"en","de","pl"};
+    for(int i=0;i<4;i++)for(int j=0;j<3;j++){ui_set_preferences(ui_preferences_decode(i,j));frame(d);save(out+"/"+names[i]+"-"+langs[j]+".ppm");if(i==3){menu();shot(std::string("hub-")+langs[j]);click(d,345,180);shot(std::string("settings-")+langs[j]);back();click(d,340,270);shot(std::string("vehicle-demo-")+langs[j]);back();back();}}
     for(uint32_t c:{0x104u,0x105u,0x106u,0x107u,0x118u,0x119u,0x141u,0x142u,0x143u,0x144u,0x15au,0x15bu,0x179u,0x17au,0x17bu,0x17cu,0xc4u,0xd6u,0xdcu,0xdfu,0xe4u,0xf6u,0xfcu,0xd3u,0xf3u}){
       lv_font_glyph_dsc_t glyph;
       assert(lv_font_get_glyph_dsc(&dash_text_12,&glyph,c,0));
@@ -104,17 +102,14 @@ int main(int argc,char**argv){
     }
     // Guard: unknown speed opens the complete settings hub after parked acknowledgement.
     ui_set_demo(false);t.valid_mask=T_BATTERY;ui_update(t);frame(d);
-    click(d,324,18);save(out+"/connections-confirm.ppm");click(d,230,191);assert(has_label(lv_screen_active(),"Pojazd"));click(d,443,25);
-    t.valid_mask=T_ALL;t.speed_kmh=32;ui_update(t);frame(d);
-    click(d,324,18);click(d,312,280);assert(!ui_take_preferences_change(result));
-    t.speed_kmh=0;ui_update(t);frame(d);click(d,324,18);click(d,202,66);click(d,91,145);click(d,91,235);click(d,312,290);
-    assert(ui_take_preferences_change(result));assert(result.theme==KineticTheme::Pro && result.language==UiLanguage::English);
-    ui_set_preferences(result);t.speed_kmh=150;t.battery_pct=100;t.power_w=1200;t.avg_kmh=99.9f;ui_update(t);frame(d);save(out+"/extreme.ppm");
+    menu();shot("connections-confirm");click(d,230,191);assert(has_label(lv_screen_active(),"POJAZD"));back();
+    t.valid_mask=T_ALL;t.speed_kmh=32;ui_update(t);frame(d);menu();assert(!has_label(lv_screen_active(),"POJAZD"));
+    ui_set_preferences(ui_preferences_decode(3,0));t.speed_kmh=150;t.battery_pct=100;t.power_w=1200;t.avg_kmh=99.9f;t.odo_km=123456.7;t.temp_c=-10;ui_update(t);shot("extreme");
     // Active controls require fresh, stationary F1/F2 and FFF2 samples.
     UiBleSnapshot b{};UiWifiSnapshot w{};UiNetAction a{};
     t.speed_kmh=0;t.motion_detected=false;t.extended_live=true;t.speed_provisional=true;t.battery_pct=79;t.voltage_v=51.1f;t.current_a=0.1f;t.power_w=5.11f;t.temp_c=15;t.motor_temp_c=14;t.trip_km=0;t.odo_km=12.7f;t.mode=1;t.cruise_enabled=false;t.headlight=false;
     ui_update(t);b.connected=true;b.monitor_state=2;b.control_ready=true;b.advanced_ready=true;ui_set_networks(b,w);frame(d);
-    click(d,324,18);save(out+"/vehicle-live.ppm");
+    menu();click(d,340,276);save(out+"/vehicle-live.ppm");
     t.configuration_valid=true;t.config_flags=0x0100;t.config_limits[0]=3;t.config_limits[1]=6;t.config_limits[2]=15;t.config_limits[3]=25;ui_update(t);
     click(d,378,281);save(out+"/advanced-live.ppm");assert(has_label(lv_screen_active(),"25"));
     click(d,390,228);save(out+"/speed-limit-editor.ppm");
@@ -132,41 +127,39 @@ int main(int argc,char**argv){
     b.setting_result=2;b.control_ready=true;b.advanced_ready=true;t.boot_flag=true;
     ui_update(t);ui_set_networks(b,w);frame(d);
     click(d,315,290);save(out+"/vehicle-parameters.ppm");assert(has_label(lv_screen_active(),"30"));
-    click(d,230,295);click(d,80,290);
+    back();back();
     click(d,420,144);save(out+"/vehicle-confirm.ppm");click(d,340,286);
     assert(ui_take_net_action(a)&&a.kind==UiNetKind::VehicleSetting&&a.setting_field==1&&a.setting_value==1);
     b.setting_result=2;b.control_ready=true;ui_set_networks(b,w);t.cruise_enabled=true;ui_update(t);frame(d);
     assert(has_label(lv_screen_active(),"Change confirmed by scooter"));
-    click(d,125,66);ui_update(t);frame(d);save(out+"/details-live.ppm");
+    back();click(d,125,265);ui_update(t);frame(d);save(out+"/details-live.ppm");
     assert(has_label(lv_screen_active(),"51.1 V")&&has_label(lv_screen_active(),"12.7 km")&&has_label(lv_screen_active(),"14 °C"));
     t.imperial=true;t.odo_km=7.8f;ui_update(t);frame(d);assert(has_label(lv_screen_active(),"7.8 mi"));save(out+"/details-imperial.ppm");
     t.imperial=false;t.odo_km=12.7f;ui_update(t);frame(d);
-    click(d,355,66);ui_set_nfc({2,1,false});frame(d);save(out+"/nfc-ready.ppm");click(d,443,25);
-    // BLE scan and explicit selection, OTA with Wi-Fi used only for updates.
-    ui_update(Telemetry{});frame(d);b=UiBleSnapshot{};ui_set_networks(b,w);click(d,324,18);click(d,280,66);save(out+"/ble-idle.ppm");
-    click(d,100,133);assert(ui_take_net_action(a)&&a.kind==UiNetKind::BleScan);
-    b.count=1;b.phase=UiRadioPhase::Ready;strcpy(b.devices[0].name,"TEST Pure");strcpy(b.devices[0].address,"02:01:02:03:04:05");b.devices[0].address_type=1;b.devices[0].rssi=-55;
-    ui_set_networks(b,w);frame(d);save(out+"/ble-scan.ppm");click(d,200,178);
+    back();click(d,104,181);shot("nfc-off");ui_set_nfc({3,0,false});shot("nfc-error");ui_set_nfc({2,2,false});shot("nfc-ready");
+    click(d,110,282);assert(ui_take_net_action(a)&&a.kind==UiNetKind::NfcEnroll);ui_set_nfc({2,2,true});shot("nfc-enroll");
+    click(d,110,282);assert(ui_take_net_action(a)&&a.kind==UiNetKind::NfcCancel);ui_set_nfc({2,2,false});frame(d);
+    click(d,100,158);shot("nfc-delete");click(d,321,268);assert(ui_take_net_action(a)&&a.kind==UiNetKind::NfcDelete);
+    back();back();ui_update(Telemetry{});frame(d);b=UiBleSnapshot{};ui_set_networks(b,w);menu();click(d,90,90);shot("ble-idle");
+    click(d,100,283);assert(ui_take_net_action(a)&&a.kind==UiNetKind::BleScan);
+    b.count=2;b.phase=UiRadioPhase::Ready;strcpy(b.devices[0].name,"ZYD_0085820");strcpy(b.devices[0].address,"02:01:02:03:04:05");b.devices[0].address_type=1;b.devices[0].rssi=-55;
+    strcpy(b.devices[1].name,"BLE device with very long name 123456789012345");ui_set_networks(b,w);shot("ble-scan");click(d,450,280);shot("ble-more");click(d,390,280);click(d,373,152);
     assert(ui_take_net_action(a)&&a.kind==UiNetKind::BleConnect&&a.address_type==1&&strcmp(a.address,"02:01:02:03:04:05")==0);
-    b.connected=true;b.monitor_state=3;ui_set_networks(b,w);t.valid_mask=0;ui_update(t);frame(d);click(d,350,133);assert(ui_take_net_action(a)&&a.kind==UiNetKind::BleDisconnect);
-    // Model the real asynchronous disconnect before entering the OTA settings.
-    click(d,443,25);b.connected=false;b.monitor_state=0;b.phase=UiRadioPhase::Idle;
-    ui_update(Telemetry{});ui_set_networks(b,w);frame(d);
-    click(d,324,18);assert(has_label(lv_screen_active(),"Vehicle"));
-    click(d,430,66);assert(has_label(lv_screen_active(),"OTA / WI-FI"));
-    assert(has_label(lv_screen_active(),"Scan Wi-Fi"));
-    save(out+"/wifi-idle.ppm");click(d,80,133);assert(ui_take_net_action(a)&&a.kind==UiNetKind::WifiScan);
+    b.connected=true;b.saved=true;b.monitor_state=3;ui_set_networks(b,w);t.valid_mask=0;ui_update(t);shot("ble-linked");click(d,350,285);assert(ui_take_net_action(a)&&a.kind==UiNetKind::BleDisconnect);
+    b.connected=false;b.monitor_state=0;b.phase=UiRadioPhase::Idle;b.lost=true;
+    ui_update(Telemetry{});ui_set_networks(b,w);shot("ble-lost");back();click(d,339,110);shot("wifi-idle");click(d,90,263);
+    click(d,90,285);assert(ui_take_net_action(a)&&a.kind==UiNetKind::WifiScan);
     w.count=1;w.phase=UiRadioPhase::Ready;strcpy(w.networks[0].ssid,"Bench WiFi");w.networks[0].secured=true;w.networks[0].rssi=-44;
-    ui_set_networks(b,w);frame(d);save(out+"/wifi-scan.ppm");click(d,200,178);frame(d);
+    ui_set_networks(b,w);frame(d);save(out+"/wifi-scan.ppm");click(d,200,110);frame(d);
     std::vector<lv_obj_t*> fields;collect_textareas(lv_screen_active(),fields);assert(fields.size()==2);assert(lv_textarea_get_password_mode(fields[1]));
     assert(strcmp(lv_textarea_get_text(fields[0]),"Bench WiFi")==0);click(d,360,25);assert(!ui_take_net_action(a));
     lv_textarea_set_text(fields[1],"bench-test-password");frame(d);save(out+"/wifi-keyboard.ppm");click(d,360,25);
     assert(ui_take_net_action(a)&&a.kind==UiNetKind::WifiConnect&&strcmp(a.ssid,"Bench WiFi")==0&&strcmp(a.password,"bench-test-password")==0);
-    assert(!ui_take_net_action(a));w.connected=true;w.radio_on=true;w.ota_state=uint8_t(OtaState::Idle);strcpy(w.ssid,"Bench WiFi");strcpy(w.ip,"192.168.1.23");strcpy(w.ota_message,"Check manually while stationary.");ui_set_networks(b,w);frame(d);save(out+"/ota-connected.ppm");
-    click(d,230,244);assert(ui_take_net_action(a)&&a.kind==UiNetKind::OtaCheck);
-    w.ota_state=uint8_t(OtaState::Available);ui_set_networks(b,w);frame(d);click(d,230,244);frame(d);save(out+"/ota-confirm.ppm");
+    assert(!ui_take_net_action(a));w.connected=true;w.radio_on=true;w.ota_state=uint8_t(OtaState::Idle);w.rssi=-55;strcpy(w.ssid,"Bench WiFi");strcpy(w.ip,"192.168.1.23");strcpy(w.ota_message,"Check manually while stationary.");ui_set_networks(b,w);frame(d);shot("wifi-connected");click(d,350,259);shot("ota-connected");
+    click(d,230,276);assert(ui_take_net_action(a)&&a.kind==UiNetKind::OtaCheck);
+    w.ota_state=uint8_t(OtaState::Available);ui_set_networks(b,w);frame(d);click(d,230,276);frame(d);save(out+"/ota-confirm.ppm");
     click(d,230,195);assert(ui_take_net_action(a)&&a.kind==UiNetKind::OtaInstall);
-    click(d,443,25);
-    t.valid_mask=T_SPEED;t.speed_kmh=20;ui_update(t);frame(d);click(d,324,18);click(d,80,95);assert(!ui_take_net_action(a));
-    puts("PASS: native LVGL layouts, glyphs, settings, BLE scan/select/disconnect, guarded connectivity, Wi-Fi scan/password, manual OTA controls");
+    back();back();back();
+    t.valid_mask=T_SPEED;t.speed_kmh=20;ui_update(t);frame(d);menu();click(d,80,95);assert(!ui_take_net_action(a));
+    lv_mem_monitor_t mem{};lv_mem_monitor(&mem);printf("LVGL peak %zu bytes, free %zu bytes\n",mem.max_used,mem.free_size);puts("PASS: native LVGL layouts, glyphs, settings, BLE scan/select/disconnect, guarded connectivity, Wi-Fi scan/password, manual OTA controls");
 }
