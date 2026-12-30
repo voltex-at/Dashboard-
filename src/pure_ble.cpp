@@ -51,6 +51,9 @@ QueueHandle_t air6_battery_snapshot = nullptr;
 QueueHandle_t f1_live = nullptr;
 QueueHandle_t f1_config = nullptr;
 std::atomic<bool> ui_pending{false};
+std::atomic<bool> restoring{false};
+uint32_t basicSince=0;
+bool basicRetryUsed=false;
 std::atomic<unsigned> outstanding{0};
 std::atomic<UiRadioPhase> ui_phase{UiRadioPhase::Idle};
 std::atomic<uint32_t> dropped{0};
@@ -155,13 +158,15 @@ void onNotify(BLERemoteCharacteristic* characteristic, uint8_t* data,
     if(air6_snapshot&&air6_battery_snapshot&&link_up.load()&&generation==link_generation.load()&&
         svc=="0000fff0-0000-1000-8000-00805f9b34fb"&&
         uuid=="0000fff2-0000-1000-8000-00805f9b34fb"){
-        air6_rx::Sample sample{};
+        static air6_rx::Stream basic;
         const uint32_t stamp=millis();
-        if(air6_rx::parse(data,len,sample,generation,stamp))xQueueOverwrite(air6_snapshot,&sample);
-        else {
+        basic.feed(data,len,generation,stamp,[&](const uint8_t* frame){
+            if(!link_up.load()||generation!=link_generation.load())return;
+            air6_rx::Sample sample{};
             air6_rx::BatterySample battery{};
-            if(air6_rx::parse_battery(data,len,battery,generation,stamp))xQueueOverwrite(air6_battery_snapshot,&battery);
-        }
+            if(air6_rx::parse(frame,25,sample,generation,stamp))xQueueOverwrite(air6_snapshot,&sample);
+            else if(air6_rx::parse_battery(frame,25,battery,generation,stamp))xQueueOverwrite(air6_battery_snapshot,&battery);
+        });
     }
     // Separate CRC-validated F1F2 stream; never reinterpret FFF2 packets.
     if (!candidate_enabled.load() || !link_up.load() ||
@@ -192,7 +197,7 @@ bool initRadio() {
         radio_initialized = esp_bluedroid_get_status()==ESP_BLUEDROID_STATUS_ENABLED;
         logHeap("BLE_after_init");
         if(!radio_initialized){logf("BLE ERROR radio initialization failed; reboot before retrying");ui_phase.store(UiRadioPhase::Error);return false;}
-        logf("BLE radio initialized; no protocol writes enabled");
+        logf("BLE radio initialized; waiting for device selection");
     }
     return true;
 }
@@ -222,7 +227,9 @@ void scan() {
     std::vector<std::pair<int, int>> order;
     order.reserve(count);
     for (int i = 0; i < count; ++i) {
-        order.emplace_back(results.getDevice(i).getRSSI(), i);
+        auto found=results.getDevice(i);
+        const bool zyd=found.haveName()&&found.getName().compare(0,4,"ZYD_")==0;
+        order.emplace_back(found.getRSSI()+(zyd?512:0), i);
     }
     std::sort(order.rbegin(), order.rend());
     for (int i = 0; i < report; ++i) {
@@ -305,6 +312,7 @@ void connect() {
         Request live{};live.op=Operation::Subscribe;
         strlcpy(live.first,"fff0",sizeof(live.first));strlcpy(live.second,"fff2",sizeof(live.second));
         client->setMTU(64);
+        basicSince=millis();basicRetryUsed=false;
         logf("BLE AIR6 requesting live FFF0/FFF2 notifications");
         subscribe(live);
         if(connected()){
@@ -456,6 +464,7 @@ bool monitorWrite(uint8_t* data,size_t n){
 void startMonitor(){
     if(!connected()||!targetWasScannedZyd())return;
     Request tx{};strlcpy(tx.first,"f1f0",sizeof(tx.first));strlcpy(tx.second,"f1f1",sizeof(tx.second));
+    monitor_generation=link_generation.load();
     monitor_tx=resolve(tx);
     if(!monitor_tx||(!monitor_tx->canWrite()&&!monitor_tx->canWriteNoResponse())){
         monitor_state.store(3);logf("BLE F1 monitor TX unavailable");return;
@@ -465,21 +474,44 @@ void startMonitor(){
     logf("BLE F1 monitor started (normal telemetry heartbeat)");
 }
 bool readMonitor(air6_f1f2::Sample& l,air6_f1f2::Sample& c){
-    const uint32_t g=link_generation.load(),now=millis();
-    return connected()&&candidate_enabled.load()&&f1_live&&f1_config&&
-        xQueuePeek(f1_live,&l,0)==pdTRUE&&xQueuePeek(f1_config,&c,0)==pdTRUE&&
-        air6_f1f2::fresh(l,g,now)&&air6_f1f2::fresh(c,g,now);
+    const uint32_t g=link_generation.load();
+    if(!connected()||!candidate_enabled.load()||!f1_live||!f1_config||
+       xQueuePeek(f1_live,&l,0)!=pdTRUE||xQueuePeek(f1_config,&c,0)!=pdTRUE)return false;
+    const uint32_t now=millis();
+    return g==link_generation.load()&&air6_f1f2::fresh(l,g,now)&&air6_f1f2::fresh(c,g,now);
 }
 bool stationaryBasic(){
     air6_rx::Sample a{};const auto g=link_generation.load();
     return air6_snapshot&&xQueuePeek(air6_snapshot,&a,0)==pdTRUE&&
         air6_rx::fresh(a,link_up.load(),g,millis())&&!a.motion_raw&&!a.display_speed;
 }
+// Recovery is limited to the notification subscription of a selected peer.
+// It must work even when no A0 sample exists yet. No actuator command here.
+void restoreBasic(){
+    restoring.store(true);
+    Request rx{};strlcpy(rx.first,"fff0",sizeof(rx.first));strlcpy(rx.second,"fff2",sizeof(rx.second));
+    subscribe(rx);
+    basicRetryUsed=true;
+    restoring.store(false);
+}
+void checkBasic(){
+    air6_rx::Sample a{};
+    if(air6_snapshot)xQueuePeek(air6_snapshot,&a,0);
+    uint32_t now=millis();
+    if(air6_rx::fresh(a,true,monitor_generation,now)){
+        basicSince=now;basicRetryUsed=false;
+    }else if(!basicRetryUsed&&uint32_t(now-basicSince)>=2500&&!setting_pending){
+        logf("BLE A0 missing, renewing FFF2 subscription once");
+        restoreBasic();
+    }
+}
 void monitorTick(){
     if(!connected()||monitor_generation!=link_generation.load()){
         monitor_tx=nullptr;setting_pending=false;return;
     }
-    if(!monitor_tx||!candidate_enabled.load())return;
+    if(!candidate_enabled.load())return;
+    checkBasic();
+    if(!monitor_tx||!connected()||monitor_generation!=link_generation.load())return;
     uint32_t now=millis();
     air6_f1f2::Sample l{},c{};
     const bool full=readMonitor(l,c);
@@ -532,13 +564,17 @@ void runWorker(void*) {
         if (xQueueReceive(requests, &req, pdMS_TO_TICKS(50)) != pdTRUE) {monitorTick();continue;}
         switch (req.op) {
         case Operation::Scan: scan(); break;
-        case Operation::MonitorRetry:
-            if(stationaryBasic()&&targetWasScannedZyd()){
+        case Operation::MonitorRetry:{
+            if(!connected()||!targetWasScannedZyd()||setting_pending)break;
+            restoreBasic();
+            air6_f1f2::Sample retryLive{},retryConfig{};
+            if(stationaryBasic()&&(monitor_state.load()!=2||!readMonitor(retryLive,retryConfig))){
                 candidate_enabled.store(true);++candidate_generation;
                 Request rx{};strlcpy(rx.first,"f1f0",sizeof(rx.first));strlcpy(rx.second,"f1f2",sizeof(rx.second));
                 subscribe(rx);startMonitor();
             }
             break;
+        }
         case Operation::Setting: submitSetting(req);break;
         case Operation::Target:
             if (connected()) {
@@ -741,14 +777,31 @@ UiBleSnapshot pure_ble_ui_snapshot(){
     UiBleSnapshot out{};if(scan_snapshot)xQueuePeek(scan_snapshot,&out,0);
     out.connected=link_up.load();out.phase=ui_phase.load();
     out.monitor_state=monitor_state.load();out.setting_result=setting_result.load();
-    air6_f1f2::Sample l{},c{};const uint32_t g=link_generation.load(),now=millis();air6_rx::Sample a{};
-    // UI thread uses queues/atomics only, never touches client or TX objects.
+    air6_f1f2::Sample l{},c{};const uint32_t g=link_generation.load();air6_rx::Sample a{};
+    // Take the snapshots independently so a missing channel is identifiable.
+    if(air6_snapshot)xQueuePeek(air6_snapshot,&a,0);
+    if(f1_live)xQueuePeek(f1_live,&l,0);
+    if(f1_config)xQueuePeek(f1_config,&c,0);
+    out.session=g;
+    out.restoring=restoring.load();
+    const auto stamp=millis();
+    out.basic=air6_rx::fresh(a,out.connected,g,stamp);
+    out.live=out.connected&&candidate_enabled.load()&&air6_f1f2::fresh(l,g,stamp);
+    out.config=out.connected&&candidate_enabled.load()&&air6_f1f2::fresh(c,g,stamp);
     air6_settings::Command dummy{};
-    out.control_ready=out.connected&&candidate_enabled.load()&&out.monitor_state==2&&out.setting_result!=1&&
-        f1_live&&f1_config&&air6_snapshot&&xQueuePeek(f1_live,&l,0)==pdTRUE&&xQueuePeek(f1_config,&c,0)==pdTRUE&&
-        xQueuePeek(air6_snapshot,&a,0)==pdTRUE&&air6_rx::fresh(a,true,g,now)&&!a.motion_raw&&!a.display_speed&&
-        air6_settings::encode(l,c,g,now,air6_settings::Field::Light,0,dummy);
-    out.advanced_ready=out.control_ready&&air6_settings::advanced_profile(c.frame,l.frame.control_word);
+    if(out.setting_result==1)out.block=WriteBlock::Pending;
+    else if(!out.basic)out.block=WriteBlock::Basic;
+    else if(!out.live)out.block=WriteBlock::Live;
+    else if(!out.config)out.block=WriteBlock::Config;
+    else if(a.motion_raw||a.display_speed||l.frame.speed_word_a||l.frame.speed_word_b)out.block=WriteBlock::Motion;
+    else if(l.frame.mode==0||l.frame.mode>2)out.block=WriteBlock::Mode;
+    else if(out.monitor_state!=2||out.restoring||g!=link_generation.load())out.block=WriteBlock::Monitor;
+    else if(!air6_settings::encode(l,c,g,stamp,air6_settings::Field::Light,0,dummy))out.block=WriteBlock::Conflict;
+    else{
+        out.control_ready=true;
+        out.advanced_ready=air6_settings::advanced_profile(c.frame,l.frame.control_word);
+        if(!out.advanced_ready)out.block=l.frame.control_word&0x40?WriteBlock::Metric:WriteBlock::Profile;
+    }
     if(ui_pending.load()&&out.phase!=UiRadioPhase::Scanning&&out.phase!=UiRadioPhase::Connecting)out.phase=UiRadioPhase::Connecting;
     return out;
 }

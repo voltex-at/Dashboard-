@@ -7,7 +7,10 @@
 constexpr uint8_t UI_NETWORK_MAX=20;
 enum class UiRadioPhase : uint8_t { Idle, Scanning, Connecting, Ready, Error };
 struct UiBleEntry { char name[49]; char address[18]; uint8_t address_type; int16_t rssi; };
+enum class WriteBlock : uint8_t { None, Basic, Live, Config, Motion, Mode, Conflict, Monitor, Pending, Metric, Profile };
 struct UiBleSnapshot {
+  WriteBlock block; bool basic,live,config; bool restoring;
+  char saved_addr[18]; uint8_t saved_type; uint32_t session;
   UiRadioPhase phase; bool connected; bool lost,saved,reconnect; uint8_t count; uint8_t monitor_state, setting_result; bool control_ready,advanced_ready; UiBleEntry devices[UI_NETWORK_MAX];
 };
 struct UiNfcSnapshot { uint8_t state,count; bool armed; uint8_t result,version; };

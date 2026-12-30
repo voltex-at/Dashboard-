@@ -21,7 +21,7 @@ static constexpr char RELEASE_PUBLIC_KEY_PEM[]="";
 #include "release_version.h"
 #endif
 #ifndef DASHBOARD_VERSION
-#define DASHBOARD_VERSION "0.4.0"
+#define DASHBOARD_VERSION "0.4.1"
 #endif
 constexpr const char* BOARD_ID="waveshare_s3_lcd35_v2";
 Preferences prefs;
@@ -146,6 +146,7 @@ void rememberTick(UiBleSnapshot& b){
     duePeer=millis()+5000;
   }
   wasConnected=b.connected;
+  strlcpy(b.saved_addr,saved.addr,sizeof(b.saved_addr));b.saved_type=saved.type;
   b.saved=saved.addr[0];b.reconnect=saved.automatic;b.lost=lost;
   if(b.phase==UiRadioPhase::Error)requested=Peer{};
   if(!b.saved||!b.reconnect||paused||demo||ui_radio_menu_active()||wifiActive()||b.connected||pure_ble_busy())return;

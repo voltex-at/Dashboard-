@@ -92,8 +92,22 @@ int main(int argc,char**argv){
     ui_set_demo(true);ui_update(t);frame(d);
     auto back=[&](){click(d,32,28);};auto menu=[&](){click(d,452,21);};
     auto shot=[&](std::string name){frame(d);save(out+"/"+name+".ppm");};
+    uint16_t trim[3]{};
+    for(int mode=0;mode<3;++mode){
+        t.mode=mode;ui_update(t);shot(std::string("ride-")+std::to_string(mode));
+        trim[mode]=screen[43*480+200];
+    }
+    assert((trim[0]&31)>25 && (trim[0]>>11)<4);
+    assert((trim[1]>>11)>28 && ((trim[1]>>5)&63)>24);
+    assert((trim[2]>>11)>28 && ((trim[2]>>5)&63)<16);
+    t.valid_mask&=~T_MODE;ui_update(t);frame(d);
+    for(auto x:trim)assert(x!=screen[43*480+200]);
+    t.valid_mask|=T_MODE;ui_update(t);frame(d);
     shot("velocity-en");menu();shot("hub-en");click(d,306,164);shot("settings-en");
-    click(d,280,112);click(d,397,205);click(d,91,290);UiPreferences result;assert(!ui_take_preferences_change(result));
+    auto oldTheme=screen[101*480+260],oldLang=screen[198*480+350];
+    click(d,280,112);click(d,397,205);frame(d);
+    assert(screen[101*480+260]!=oldTheme&&screen[198*480+350]!=oldLang);
+    click(d,91,290);UiPreferences result;assert(!ui_take_preferences_change(result));
     click(d,310,167);click(d,286,112);click(d,397,205);click(d,312,290);
     assert(ui_take_preferences_change(result));assert(result.theme==KineticTheme::Apex&&result.language==UiLanguage::Polish);
     ui_set_preferences(result);shot("apex-pl");
@@ -117,6 +131,30 @@ int main(int argc,char**argv){
     menu();click(d,340,276);save(out+"/vehicle-live.ppm");
     t.configuration_valid=true;t.config_flags=0x0100;t.config_limits[0]=3;t.config_limits[1]=6;t.config_limits[2]=15;t.config_limits[3]=25;ui_update(t);
     click(d,378,281);save(out+"/advanced-live.ppm");assert(has_label(lv_screen_active(),"25"));
+    // Reproduce photographed state: extended live and config, no basic A0.
+    b.live=b.config=true;b.block=WriteBlock::Basic;b.control_ready=b.advanced_ready=false;
+    ui_set_networks(b,w);shot("advanced-no-a0");
+    assert(has_label(lv_screen_active(),"No A0 · Bluetooth > Retry LIVE"));
+    for(int i=0;i<3;i++){
+        click(d,80+154*i,235);assert(has_label(lv_screen_active(),"Review"));
+        click(d,92,236);assert(has_label(lv_screen_active(),"Confirm"));
+        click(d,320,281);assert(!ui_take_net_action(a));
+        back();
+    }
+    for(int i=0;i<2;++i){
+        click(d,305+i*100,102);assert(has_label(lv_screen_active(),"Confirm"));
+        click(d,320,281);assert(!ui_take_net_action(a));back();
+    }
+    // Restoring telemetry while reviewing must never auto-send.
+    click(d,405,102);assert(has_label(lv_screen_active(),"Confirm"));
+    click(d,320,281);assert(!ui_take_net_action(a));
+    b.basic=true;b.block=WriteBlock::None;b.control_ready=b.advanced_ready=true;
+    ui_set_networks(b,w);frame(d);
+    assert(!ui_take_net_action(a));
+    click(d,320,281);
+    assert(ui_take_net_action(a)&&a.kind==UiNetKind::VehicleSetting&&a.setting_field==4&&a.setting_value==1);
+    assert(!ui_take_net_action(a));
+    ui_set_networks(b,w);frame(d);
     click(d,390,228);save(out+"/speed-limit-editor.ppm");
     click(d,247,274);click(d,425,82);click(d,336,274);click(d,100,249);
     assert(has_label(lv_screen_active(),"30 km/h")&&!ui_take_net_action(a));
@@ -156,9 +194,18 @@ int main(int argc,char**argv){
     back();back();ui_update(Telemetry{});frame(d);b=UiBleSnapshot{};ui_set_networks(b,w);menu();click(d,90,90);shot("ble-idle");
     click(d,100,283);assert(ui_take_net_action(a)&&a.kind==UiNetKind::BleScan);
     b.count=2;b.phase=UiRadioPhase::Ready;strcpy(b.devices[0].name,"ZYD_0085820");strcpy(b.devices[0].address,"02:01:02:03:04:05");b.devices[0].address_type=1;b.devices[0].rssi=-55;
-    strcpy(b.devices[1].name,"BLE device with very long name 123456789012345");ui_set_networks(b,w);shot("ble-scan");click(d,450,280);shot("ble-more");click(d,390,280);click(d,373,152);
+    b.count=9;
+    for(int i=1;i<9;i++){
+        snprintf(b.devices[i].address,18,"02:01:02:03:04:%02d",10+i);
+        b.devices[i].rssi=-40-i;
+    }
+    b.devices[3].address_type=2;
+    std::swap(b.devices[0],b.devices[2]);
+    strcpy(b.devices[1].name,"BLE device with very long name 123456789012345");ui_set_networks(b,w);shot("ble-scan");click(d,450,280);shot("ble-more");
+    click(d,130,99);assert(ui_take_net_action(a)&&a.address_type==2&&strcmp(a.address,"02:01:02:03:04:13")==0);
+    click(d,390,280);click(d,373,103);
     assert(ui_take_net_action(a)&&a.kind==UiNetKind::BleConnect&&a.address_type==1&&strcmp(a.address,"02:01:02:03:04:05")==0);
-    b.connected=true;b.saved=true;b.monitor_state=3;ui_set_networks(b,w);t.valid_mask=0;t.extended_live=false;ui_update(t);shot("ble-linked");click(d,370,142);assert(ui_take_net_action(a)&&a.kind==UiNetKind::BleMonitorRetry);click(d,350,285);assert(ui_take_net_action(a)&&a.kind==UiNetKind::BleDisconnect);
+    b.connected=true;b.saved=true;b.monitor_state=3;ui_set_networks(b,w);t.valid_mask=0;t.extended_live=false;ui_update(t);shot("ble-linked");click(d,370,92);assert(ui_take_net_action(a)&&a.kind==UiNetKind::BleMonitorRetry);click(d,350,285);assert(ui_take_net_action(a)&&a.kind==UiNetKind::BleDisconnect);
     b.connected=false;b.monitor_state=0;b.phase=UiRadioPhase::Idle;b.lost=true;
     ui_update(Telemetry{});ui_set_networks(b,w);shot("ble-lost");back();click(d,339,110);shot("wifi-idle");click(d,400,85);assert(ui_take_net_action(a)&&a.kind==UiNetKind::WifiScan);click(d,90,263);
     click(d,90,285);assert(ui_take_net_action(a)&&a.kind==UiNetKind::WifiScan);

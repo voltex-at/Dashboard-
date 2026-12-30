@@ -41,7 +41,15 @@ void enabled(lv_obj_t* b,bool on){
     if(on)lv_obj_remove_state(b,LV_STATE_DISABLED);else lv_obj_add_state(b,LV_STATE_DISABLED);
 }
 void select_btn(lv_obj_t* b,bool on){
-    if(on)lv_obj_add_state(b,LV_STATE_CHECKED);else lv_obj_remove_state(b,LV_STATE_CHECKED);
+    if(lv_obj_has_state(b,LV_STATE_CHECKED)==on)return;
+    lv_obj_set_state(b,LV_STATE_CHECKED,on);
+    // Custom chrome reads state directly; LVGL sees no style change.
+    lv_obj_invalidate(b);
+}
+void repaint_touch(lv_event_t* e){
+    const auto code=lv_event_get_code(e);
+    if(code==LV_EVENT_PRESSED||code==LV_EVENT_RELEASED||code==LV_EVENT_PRESS_LOST)
+        lv_obj_invalidate(lv_event_get_target_obj(e));
 }
 lv_obj_t* action(lv_obj_t* parent,int x,int y,int w,int h,const char* caption,lv_event_cb_t event,void* data=nullptr,const lv_font_t* font=&dash_v16,bool tile=false){
     auto* b=lv_button_create(parent);lv_obj_remove_style_all(b);
@@ -49,6 +57,8 @@ lv_obj_t* action(lv_obj_t* parent,int x,int y,int w,int h,const char* caption,lv
     lv_obj_set_style_text_opa(b,LV_OPA_50,LV_STATE_DISABLED);
     lv_obj_add_event_cb(b,chrome,LV_EVENT_DRAW_MAIN,(void*)intptr_t(tile));
     if(caption[0]){auto* l=label(b,0,0,w-8,font,TEXT,caption,LV_TEXT_ALIGN_CENTER);lv_obj_center(l);}
+    lv_obj_remove_flag(b,LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_event_cb(b,repaint_touch,LV_EVENT_ALL,nullptr);
     lv_obj_add_event_cb(b,event,LV_EVENT_CLICKED,data);return b;
 }
 void primary(lv_obj_t* b){select_btn(b,true);}

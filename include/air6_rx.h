@@ -69,4 +69,31 @@ inline Telemetry snapshot(const Sample& s,bool connected,uint32_t generation,uin
   if(mode<=2){t.valid_mask|=T_MODE;t.mode=mode;}
   return t;
 }
+// Some BLE transports split a frame at ATT_MTU-3 or batch several frames.
+// Slide on damage, and never stitch partial frames across sessions or long gaps.
+class Stream {
+    uint8_t bytes[kFrameBytes]{};
+    size_t used=0;
+    uint32_t generation=0,stamp=0;
+public:
+    template<class Receiver>
+    void feed(const uint8_t* src,size_t size,uint32_t g,uint32_t now,Receiver receive){
+        if(!src)return;
+        if(generation!=g||uint32_t(now-stamp)>500)used=0;
+        generation=g;stamp=now;
+        while(size--){
+            bytes[used++]=*src++;
+            while(used){
+                if(bytes[0]==0xab&&(used<2||bytes[1]==0xa0||bytes[1]==0xa1)&&
+                   (used<3||bytes[2]==kFrameBytes)){
+                    if(used<kFrameBytes)break;
+                    if(checked(bytes,used,bytes[1])){
+                        receive(bytes);used=0;break;
+                    }
+                }
+                --used;std::memmove(bytes,bytes+1,used);
+            }
+        }
+    }
+};
 } // namespace air6_rx

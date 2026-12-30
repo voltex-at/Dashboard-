@@ -33,7 +33,7 @@ jobs:
       - run: bash scripts/render_ui_host.sh dist/ui
       - uses: actions/upload-artifact@v4
         with:
-          name: Dashboardy-0.4.0-DEV-waveshare-s3-35-v2
+          name: Dashboardy-0.4.1-DEV-waveshare-s3-35-v2
           path: |
             .pio/build/waveshare_s3_lcd35_v2/firmware.bin
             .pio/build/waveshare_s3_lcd35_v2/bootloader.bin
@@ -44,6 +44,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
-          name: Dashboardy-0.4.0-diagnostics-not-for-install
+          name: Dashboardy-0.4.1-diagnostics-not-for-install
           path: dist/ui/*.ppm
           if-no-files-found: ignore

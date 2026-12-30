@@ -35,35 +35,64 @@ void pager(int count,int per,int x,int y){
     if((pageIndex+1)*per<count)action(net,x+53,y,48,45,">",step,(void*)1);
 }
 void bluetooth(){
-    auto& b=bleState;bool busy=b.phase==UiRadioPhase::Scanning||b.phase==UiRadioPhase::Connecting;
+    auto& b=bleState;
+    const bool busy=b.phase==UiRadioPhase::Scanning||b.phase==UiRadioPhase::Connecting||b.restoring;
     if(wifiState.radio_on){label(net,16,100,448,F16,MUTED,tr("Turn off Wi-Fi first","WLAN zuerst ausschalten","Najpierw wyłącz Wi-Fi"));nav(12,203,456,58,"WI-FI",NetPage::Wifi);return;}
-    card_bg(8,64,464,45);sym(net,18,76,30,LV_SYMBOL_REFRESH,cyan,F18);
-    label(net,60,76,268,&dash_v16,b.connected?lime:orange,b.lost&&!busy&&b.phase!=UiRadioPhase::Error?tr("Link lost","Verbindung verloren","Utracono łącze"):phase_text(b.phase,b.connected));
     if(b.connected){
-      card_bg(8,116,464,84,true);
-      label(net,25,128,265,&dash_v16,cyan,monitor_text());
-      label(net,25,169,418,F12,MUTED,tr("FFF2 · speed, signals    F1F2 · extended data","FFF2 · Tempo, Blinker    F1F2 · Live-Daten","FFF2 · prędkość, kierunki    F1F2 · pełne dane"));
-      if(b.monitor_state==3)radio(302,119,155,45,tr("Retry LIVE","LIVE erneut","Ponów LIVE"),UiNetKind::BleMonitorRetry);
-      radio(8,262,464,50,tr("Disconnect","Trennen","Rozłącz"),UiNetKind::BleDisconnect);
+        card_bg(8,63,464,61);
+        label(net,22,71,266,&dash_v16,lime,phase_text(b.phase,true));
+        label(net,22,96,274,F12,TEXT,monitor_text());
+        radio(290,70,173,46,b.restoring?tr("Retrying","Verbinde","Ponawianie"):tr("Retry LIVE","LIVE erneut","Ponów LIVE"),UiNetKind::BleMonitorRetry,!b.basic||!b.live||!b.config,!busy&&b.setting_result!=1);
+        bool valid[]={b.basic,b.live,b.config};
+        const char* names[]={tr("FFF2 · Signals","FFF2 · Blinker","FFF2 · Migacze"),"F1F2 · LIVE","F1F2 · Config"};
+        for(int i=0;i<3;i++){
+            int x=8+i*156;card_bg(x,130,152,69);
+            label(net,x+5,141,142,F12,MUTED,names[i],LV_TEXT_ALIGN_CENTER);
+            label(net,x+5,163,142,&dash_v16,valid[i]?lime:orange,valid[i]?"OK":tr("No data","Fehlt","Brak"),LV_TEXT_ALIGN_CENTER);
+        }
+        radio(8,262,464,50,tr("Disconnect","Trennen","Rozłącz"),UiNetKind::BleDisconnect,false,!busy);
+    }else if(!busy&&b.count&&b.phase==UiRadioPhase::Ready&&!b.lost){
+        constexpr int per=3;
+        if(pageIndex*per>=b.count)pageIndex=0;
+        uint8_t order[UI_NETWORK_MAX]{};
+        int n=0;
+        for(int priority=0;priority<3;++priority)for(int i=0;i<b.count;i++){
+            const auto& d=b.devices[i];
+            bool known=b.saved&&d.address_type==b.saved_type&&!strcmp(b.saved_addr,d.address);
+            if((known?0:!strncmp(d.name,"ZYD_",4)?1:2)==priority)order[n++]=i;
+        }
+        char info[64];
+        snprintf(info,sizeof(info),"%s   %u / %u",tr("Page","Seite","Strona"),unsigned(pageIndex)+1,unsigned((n+per-1)/per));
+        label(net,14,62,282,F12,MUTED,tr("Tap a row to connect","Zum Verbinden antippen","Dotknij wiersza, aby połączyć"));
+        label(net,305,62,160,F12,cyan,info,LV_TEXT_ALIGN_RIGHT);
+        for(int row=0;row<per&&pageIndex*per+row<n;row++){
+            int index=order[pageIndex*per+row];const auto& d=b.devices[index];
+            bool known=b.saved&&d.address_type==b.saved_type&&!strcmp(b.saved_addr,d.address);
+            auto* item=action(net,8,81+row*58,464,55,"",ble_pick,(void*)intptr_t(index));
+            const bool zyd=!strncmp(d.name,"ZYD_",4);
+            sym(item,7,17,27,LV_SYMBOL_BLUETOOTH,known?lime:zyd?cyan:MUTED,F18);
+            scrollName(item,42,6,280,d.name[0]&&strcmp(d.name,"(unnamed)")?d.name:tr("Unnamed","Ohne Namen","Bez nazwy"),&dash_v16,known?lime:zyd?cyan:TEXT);
+            snprintf(info,sizeof(info),"%s    %d dBm",d.address,d.rssi);
+            label(item,42,29,270,F12,MUTED,info);
+            label(item,316,18,114,F12,known?lime:orange,known?tr("Saved","Gespeichert","Zapisane"):tr("Connect","Verbinden","Połącz"),LV_TEXT_ALIGN_RIGHT);
+            sym(item,431,18,26,LV_SYMBOL_RIGHT,TEXT,F18);
+        }
+        radio(8,261,175,50,tr("Rescan","Neu suchen","Skanuj BLE"),UiNetKind::BleScan);
+        if(b.saved)nav(190,261,158,50,tr("Saved","Gespeichert","Zapisane"),NetPage::Peer);
+        pager(n,per,369,264);
+        return;
     }else{
-      if(pageIndex>=b.count)pageIndex=0;
-      char info[64];snprintf(info,sizeof(info),"%u / %u",b.count?pageIndex+1:0,b.count);
-      label(net,357,77,91,F16,MUTED,info,LV_TEXT_ALIGN_RIGHT);
-      if(!busy&&b.count){
-        auto& d=b.devices[pageIndex];
-        auto* tile=card_bg(8,115,464,85,true);emblem(tile,18,26,0);divider(tile,61,14,56);
-        scrollName(tile,74,13,207,d.name[0]?d.name:d.address,&dash_v22);
-        snprintf(info,sizeof(info),"%s   %d dBm",d.address,d.rssi);label(tile,74,45,210,F12,TEXT,info);
-        primary(action(net,301,130,155,52,tr("Connect","Verbinden","Połącz"),ble_pick,(void*)intptr_t(pageIndex)));
-      }else label(net,17,143,439,F16,MUTED,busy?phase_text(b.phase,false):tr("No devices. Start a scan.","Keine Geräte. Suche starten.","Brak urządzeń. Uruchom skanowanie."));
-      radio(8,262,b.count>1?351:464,50,tr("Scan BLE","BLE suchen","Skanuj BLE"),UiNetKind::BleScan,false,!busy);
-      if(!busy)pager(b.count,1,370,265);
+        pageIndex=0;
+        card_bg(8,65,464,132,true);
+        emblem(net,26,104,0);
+        const char* status=b.lost&&!busy?tr("Link lost","Verbindung verloren","Utracono łącze"):b.phase==UiRadioPhase::Ready?tr("No results","Keine Geräte","Brak urządzeń"):phase_text(b.phase,false);
+        label(net,82,91,370,&dash_v16,orange,status);
+        label(net,82,137,360,F16,MUTED,b.saved?b.saved_addr:tr("Choose your scooter after scanning","Nach der Suche Roller wählen","Po skanowaniu wybierz hulajnogę"));
+        radio(8,262,464,50,tr("Scan BLE","BLE suchen","Skanuj BLE"),UiNetKind::BleScan,true,!busy);
     }
     if(b.saved){
       radio(8,208,280,45,b.reconnect?tr("Auto reconnect · ON","Automatik · AN","Łącz ponownie · WŁ"):tr("Auto reconnect · OFF","Automatik · AUS","Łącz ponownie · WYŁ"),UiNetKind::BleAuto,b.reconnect,!busy);
       radio(297,208,175,45,tr("Forget","Vergessen","Zapomnij"),UiNetKind::BleForget,false,!busy);
-    }else {
-        card_bg(8,208,464,45);label(net,23,222,427,F12,MUTED,tr("Device saved on connection · auto reconnect off","Speichern beim Verbinden · Automatik aus","Zapisywanie po połączeniu · automatyczne łączenie wył."));
     }
 }
 void wireless(){
