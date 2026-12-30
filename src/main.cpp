@@ -21,7 +21,7 @@ static constexpr char RELEASE_PUBLIC_KEY_PEM[]="";
 #include "release_version.h"
 #endif
 #ifndef DASHBOARD_VERSION
-#define DASHBOARD_VERSION "0.3.0"
+#define DASHBOARD_VERSION "0.3.1"
 #endif
 constexpr const char* BOARD_ID="waveshare_s3_lcd35_v2";
 Preferences prefs;
@@ -125,6 +125,7 @@ bool wifiConnect(const char* ssid,const char* password){
 }
 void networkAction(const UiNetAction& a){
   switch(a.kind){
+    case UiNetKind::BleMonitorRetry:case UiNetKind::VehicleSetting:if(!demo&&!wifiActive())pure_ble_ui_request(a);break;
     case UiNetKind::BleScan:case UiNetKind::BleConnect:case UiNetKind::BleDisconnect:if(!wifiActive())pure_ble_ui_request(a);break;
     case UiNetKind::WifiScan:wifiScan();break;
     case UiNetKind::WifiConnect:if(!wifiConnect(a.ssid,a.password))wifiUi.phase=UiRadioPhase::Error;break;
@@ -230,7 +231,7 @@ void loop(){
   pure_ble_tick();
   nfc_tick();
   const uint32_t now=millis();
-  if(now-lastRefresh>=100){lastRefresh=now;wifiUiTick();if(displayOk){ui_update(demo?demoData(now):pure_ble_telemetry());ui_set_networks(pure_ble_ui_snapshot(),wifiUi);}}
+  if(now-lastRefresh>=100){lastRefresh=now;wifiUiTick();if(displayOk){ui_update(demo?demoData(now):pure_ble_telemetry());ui_set_networks(pure_ble_ui_snapshot(),wifiUi);ui_set_nfc(nfc_ui_snapshot());}}
   if(displayOk){
     lv_timer_handler();
     UiPreferences requested;

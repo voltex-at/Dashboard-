@@ -8,8 +8,9 @@ constexpr uint8_t UI_NETWORK_MAX=20;
 enum class UiRadioPhase : uint8_t { Idle, Scanning, Connecting, Ready, Error };
 struct UiBleEntry { char name[49]; char address[18]; uint8_t address_type; int16_t rssi; };
 struct UiBleSnapshot {
-  UiRadioPhase phase; bool connected; uint8_t count; UiBleEntry devices[UI_NETWORK_MAX];
+  UiRadioPhase phase; bool connected; uint8_t count; uint8_t monitor_state, setting_result; bool control_ready; UiBleEntry devices[UI_NETWORK_MAX];
 };
+struct UiNfcSnapshot { uint8_t state,count; bool armed; };
 struct UiWifiEntry { char ssid[33]; int16_t rssi; bool secured; };
 struct UiWifiSnapshot {
   UiRadioPhase phase; bool connected, radio_on; uint8_t count; UiWifiEntry networks[UI_NETWORK_MAX];
@@ -17,8 +18,8 @@ struct UiWifiSnapshot {
   uint8_t ota_state, ota_progress;
   char ota_message[120], ota_version[24];
 };
-enum class UiNetKind : uint8_t { None, BleScan, BleConnect, BleDisconnect, WifiScan, WifiConnect, WifiDisconnect, OtaCheck, OtaInstall, OtaReboot, NfcOn, NfcOff, NfcEnroll };
-struct UiNetAction { UiNetKind kind; char address[18]; uint8_t address_type; char ssid[33], password[64]; };
+enum class UiNetKind : uint8_t { None, BleScan, BleConnect, BleDisconnect, WifiScan, WifiConnect, WifiDisconnect, OtaCheck, OtaInstall, OtaReboot, NfcOn, NfcOff, NfcEnroll, BleMonitorRetry, VehicleSetting };
+struct UiNetAction { UiNetKind kind; char address[18]; uint8_t address_type; uint8_t setting_field, setting_value; char ssid[33], password[64]; };
 inline bool ota_radio_allowed(bool demo,bool bleConnected,bool bleBusy){return !demo&&!bleConnected&&!bleBusy;}
 inline bool ui_wifi_credentials_valid(const char* ssid,const char* password){
   if(!ssid||!password)return false;

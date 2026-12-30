@@ -5,3 +5,6 @@
 bool nfc_command(const String& command);
 void nfc_tick();
 const char* nfc_status();
+
+#include "ui_connectivity.h"
+UiNfcSnapshot nfc_ui_snapshot();

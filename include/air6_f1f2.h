@@ -18,6 +18,7 @@ inline bool fresh(const Sample& s,uint32_t generation,uint32_t now) {
 inline void apply(const Sample& s,Telemetry& t,uint32_t generation,uint32_t now) {
     if(!t.connected||!fresh(s,generation,now)||s.frame.type!=zyd_candidate::Frame::Type::Live)return;
     const auto& f=s.frame;
+    t.extended_live=true;
     TelemetryStore values;
     values.set_connected(true);
     values.update(T_BATTERY,f.charge_percent,now);
@@ -48,6 +49,7 @@ inline void apply(const Sample& s,Telemetry& t,uint32_t generation,uint32_t now)
     MERGE(T_HEADLIGHT,headlight);
 #undef MERGE
     if(v.valid_mask&T_BATTERY)t.battery_provisional=false;
+    if(v.valid_mask&T_VOLTAGE)t.voltage_provisional=false;
     t.motion_detected=t.motion_detected||f.speed_word_a!=0||f.speed_word_b!=0;
 }
 } // namespace air6_f1f2

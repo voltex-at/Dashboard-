@@ -57,7 +57,7 @@ int main(int argc,char**argv){
     air6_rx::Sample sample{};assert(air6_rx::parse(a0,sizeof(a0),sample,1,100));
     auto live=air6_rx::snapshot(sample,true,1,100);ui_update(live);frame(d);
     assert(has_label(lv_screen_active(),"CC ON"));
-    assert(has_label(lv_screen_active(),"SPORT")&&has_label(lv_screen_active(),"--%")&&has_label(lv_screen_active(),"km/h TEST"));
+    assert(has_label(lv_screen_active(),"SPORT")&&has_label(lv_screen_active(),"--%")&&has_label(lv_screen_active(),"km/h*"));
     save(out+"/air6-live.ppm");
     // Verify rendered RGB565 pixels inside arrow shafts, not just model values.
     const auto leftOn=screen[19*480+110], rightOff=screen[19*480+362];
@@ -75,7 +75,7 @@ int main(int argc,char**argv){
     crc=zyd_candidate::checksum(a1pkt,23);a1pkt[23]=uint8_t(crc);a1pkt[24]=uint8_t(crc>>8);
     air6_rx::BatterySample soc{};assert(air6_rx::parse_battery(a1pkt,25,soc,1,100));
     air6_rx::apply_battery(soc,live,1,100);ui_update(live);frame(d);
-    assert(has_label(lv_screen_active(),"79%")&&has_label(lv_screen_active(),"BATTERY TEST"));
+    assert(has_label(lv_screen_active(),"79%")&&has_label(lv_screen_active(),"BATTERY*"));
     save(out+"/air6-battery.ppm");
     live.cruise_enabled=false;ui_update(live);frame(d);assert(has_label(lv_screen_active(),"CC OFF"));
     save(out+"/air6-cruise-off.ppm");
@@ -86,13 +86,14 @@ int main(int argc,char**argv){
     save(out+"/air6-stale.ppm");
     Telemetry t;t.connected=true;t.valid_mask=T_ALL;t.speed_kmh=25;t.battery_pct=78;t.voltage_v=49.2;t.current_a=8.5f;t.power_w=t.voltage_v*t.current_a;t.range_km=32;t.trip_km=4.8;t.odo_km=182;t.avg_kmh=18.6;t.temp_c=38;t.mode=2;t.left=true;t.headlight=true;
     ui_set_demo(true);ui_update(t);frame(d);
-    // Verify actual user taps on native settings, selection, cancel and apply.
-    click(d,324,18);save(out+"/settings-en.ppm");
-    click(d,383,112);click(d,388,207);click(d,91,280);UiPreferences result;assert(!ui_take_preferences_change(result));
-    click(d,324,18);click(d,383,112);click(d,388,207);click(d,312,280);
+    // Real settings tabs, independent vehicle controls, and style changes.
+    click(d,324,18);save(out+"/vehicle-demo-en.ppm");
+    click(d,202,66);save(out+"/settings-en.ppm");
+    click(d,397,145);click(d,397,235);click(d,91,290);UiPreferences result;assert(!ui_take_preferences_change(result));
+    click(d,202,66);click(d,397,145);click(d,397,235);click(d,312,290);
     assert(ui_take_preferences_change(result));assert(result.theme==KineticTheme::Apex&&result.language==UiLanguage::Polish);
     ui_set_preferences(result);frame(d);save(out+"/apex-pl.ppm");
-    click(d,324,18);save(out+"/settings-pl.ppm");click(d,440,24);
+    click(d,324,18);save(out+"/vehicle-demo-pl.ppm");click(d,202,66);save(out+"/settings-pl.ppm");click(d,440,24);
     // All three languages × three designs, including native font coverage.
     const char* names[]={"pro","sport","apex"};const char* langs[]={"en","de","pl"};
     for(int i=0;i<3;i++)for(int j=0;j<3;j++){ui_set_preferences(ui_preferences_decode(i,j));frame(d);save(out+"/"+names[i]+"-"+langs[j]+".ppm");}
@@ -101,23 +102,34 @@ int main(int argc,char**argv){
       assert(lv_font_get_glyph_dsc(&dash_text_12,&glyph,c,0));
       assert(lv_font_get_glyph_dsc(&dash_text_16,&glyph,c,0));
     }
-    // Guard: connected with no confirmed speed, and connected while moving.
+    // Guard: unknown speed opens the complete settings hub after parked acknowledgement.
     ui_set_demo(false);t.valid_mask=T_BATTERY;ui_update(t);frame(d);
-    click(d,324,18);click(d,312,280);assert(!ui_take_preferences_change(result));
+    click(d,324,18);save(out+"/connections-confirm.ppm");click(d,230,191);assert(has_label(lv_screen_active(),"Pojazd"));click(d,443,25);
     t.valid_mask=T_ALL;t.speed_kmh=32;ui_update(t);frame(d);
     click(d,324,18);click(d,312,280);assert(!ui_take_preferences_change(result));
-    t.speed_kmh=0;ui_update(t);frame(d);click(d,324,18);click(d,91,112);click(d,91,207);click(d,312,280);
+    t.speed_kmh=0;ui_update(t);frame(d);click(d,324,18);click(d,202,66);click(d,91,145);click(d,91,235);click(d,312,290);
     assert(ui_take_preferences_change(result));assert(result.theme==KineticTheme::Pro && result.language==UiLanguage::English);
     ui_set_preferences(result);t.speed_kmh=150;t.battery_pct=100;t.power_w=1200;t.avg_kmh=99.9f;ui_update(t);frame(d);save(out+"/extreme.ppm");
-    // Connectivity pages are real LVGL: tap BLE, scan, select an explicit address and type.
-    ui_update(Telemetry{});frame(d);UiBleSnapshot b{};UiWifiSnapshot w{};UiNetAction a{};
-    ui_set_networks(b,w);click(d,324,18);click(d,221,24);save(out+"/ble-idle.ppm");
+    // Active controls require fresh, stationary F1/F2 and FFF2 samples.
+    UiBleSnapshot b{};UiWifiSnapshot w{};UiNetAction a{};
+    t.speed_kmh=0;t.motion_detected=false;t.extended_live=true;t.speed_provisional=true;t.battery_pct=79;t.voltage_v=51.1f;t.current_a=0.1f;t.power_w=5.11f;t.temp_c=15;t.motor_temp_c=14;t.trip_km=0;t.odo_km=12.7f;t.mode=1;t.cruise_enabled=false;t.headlight=false;
+    ui_update(t);b.connected=true;b.monitor_state=2;b.control_ready=true;ui_set_networks(b,w);frame(d);
+    click(d,324,18);save(out+"/vehicle-live.ppm");
+    click(d,386,176);save(out+"/vehicle-confirm.ppm");click(d,340,286);
+    assert(ui_take_net_action(a)&&a.kind==UiNetKind::VehicleSetting&&a.setting_field==1&&a.setting_value==1);
+    b.setting_result=2;b.control_ready=true;ui_set_networks(b,w);t.cruise_enabled=true;ui_update(t);frame(d);
+    assert(has_label(lv_screen_active(),"Change confirmed by scooter"));
+    click(d,125,66);ui_update(t);frame(d);save(out+"/details-live.ppm");
+    assert(has_label(lv_screen_active(),"51.1 V")&&has_label(lv_screen_active(),"12.7 km")&&has_label(lv_screen_active(),"14 °C"));
+    click(d,355,66);ui_set_nfc({2,1,false});frame(d);save(out+"/nfc-ready.ppm");click(d,443,25);
+    // BLE scan and explicit selection, OTA with Wi-Fi used only for updates.
+    ui_update(Telemetry{});frame(d);b=UiBleSnapshot{};ui_set_networks(b,w);click(d,324,18);click(d,280,66);save(out+"/ble-idle.ppm");
     click(d,100,95);assert(ui_take_net_action(a)&&a.kind==UiNetKind::BleScan);
     b.count=1;b.phase=UiRadioPhase::Ready;strcpy(b.devices[0].name,"TEST Pure");strcpy(b.devices[0].address,"02:01:02:03:04:05");b.devices[0].address_type=1;b.devices[0].rssi=-55;
     ui_set_networks(b,w);frame(d);save(out+"/ble-scan.ppm");click(d,200,137);
     assert(ui_take_net_action(a)&&a.kind==UiNetKind::BleConnect&&a.address_type==1&&strcmp(a.address,"02:01:02:03:04:05")==0);
-    b.connected=true;ui_set_networks(b,w);t.valid_mask=0;ui_update(t);frame(d);click(d,350,95);assert(ui_take_net_action(a)&&a.kind==UiNetKind::BleDisconnect);
-    click(d,443,25);click(d,324,18);save(out+"/connections-confirm.ppm");click(d,230,191);b.connected=false;ui_set_networks(b,w);click(d,230,143); // parked confirmation, then OTA WLAN menu
+    b.connected=true;b.monitor_state=3;ui_set_networks(b,w);t.valid_mask=0;ui_update(t);frame(d);click(d,350,95);assert(ui_take_net_action(a)&&a.kind==UiNetKind::BleDisconnect);
+    click(d,443,25);click(d,324,18);click(d,230,191);b.connected=false;ui_set_networks(b,w);click(d,430,66);
     save(out+"/wifi-idle.ppm");click(d,80,95);assert(ui_take_net_action(a)&&a.kind==UiNetKind::WifiScan);
     w.count=1;w.phase=UiRadioPhase::Ready;strcpy(w.networks[0].ssid,"Bench WiFi");w.networks[0].secured=true;w.networks[0].rssi=-44;
     ui_set_networks(b,w);frame(d);save(out+"/wifi-scan.ppm");click(d,200,137);frame(d);
