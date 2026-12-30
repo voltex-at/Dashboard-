@@ -103,3 +103,5 @@ jobs:
           check(base+'latest/download/ota.json','ota.json')
           check(json.loads(pathlib.Path('ota.json').read_text())['url'],'firmware.bin')
           PY
+
+# First OTA test from 0.4.5, approved for manual installation via Latest.
