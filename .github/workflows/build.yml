@@ -27,6 +27,12 @@ jobs:
       - run: g++ -std=c++11 -Wall -Wextra -Werror -Iinclude test/indicator_blink_test.cpp -o /tmp/indicator_blink_test && /tmp/indicator_blink_test
       - run: g++ -std=c++11 -Wall -Wextra -Werror -Iinclude test/air6_f1f2_test.cpp -o /tmp/air6_f1f2_test && /tmp/air6_f1f2_test
       - run: g++ -std=c++11 -Wall -Wextra -Werror -Iinclude test/air6_settings_test.cpp -o /tmp/air6_settings_test && /tmp/air6_settings_test
+      - run: pio pkg install -e waveshare_s3_lcd35_v2 --library "lvgl/lvgl@9.2.2" --no-save
+      - run: tar -C .pio/libdeps/waveshare_s3_lcd35_v2/lvgl -czf lvgl-src.tgz src lvgl.h lv_version.h LICENCE.txt || tar -C .pio/libdeps/waveshare_s3_lcd35_v2/lvgl -czf lvgl-src.tgz src lvgl.h lv_version.h
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lvgl-host-source
+          path: lvgl-src.tgz
       - run: pio run -e waveshare_s3_lcd35_v2
       - run: python scripts/verify_memory_layout.py
       - run: python scripts/merge_usb_image.py --output dist/firmware-merged.bin
